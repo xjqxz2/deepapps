@@ -1,0 +1,191 @@
+# 部署手册
+
+面向目标机（Linux + Docker）的一次性初始化与后续运维。**这是给人和 AI 都能照着做的操作手册。**
+
+---
+
+## 1. 前置条件
+
+| 项 | 要求 |
+| --- | --- |
+| Docker | ≥ 24（需要 `docker compose` v2、`unless-stopped` 重启策略） |
+| 权限 | deepapps 以 **非 root + docker 组** 运行，绝不 root |
+| 端口 | `127.0.0.1:9823` 空闲（控制面只监听回环） |
+| 目录 | `/srv/deepapps`（配置与数据）、`/srv/dt-run`（事件 socket） |
+
+```bash
+# 确认 docker 组 GID（后面要填进 .env）
+stat -c '%g' /var/run/docker.sock      # 常见 996 / 998 / 999
+docker compose version
+```
+
+---
+
+## 2. 初始化目录
+
+```bash
+mkdir -p /srv/deepapps/{data,backups} /srv/dt-run
+cp docker-compose.prod.yml /srv/deepapps/
+cp scripts/deploy.sh /srv/deepapps/
+chmod +x /srv/deepapps/deploy.sh
+
+# 数据目录必须归容器内的 uid 10001 所有，否则启动后无法写 SQLite 与源码
+chown -R 10001:10001 /srv/deepapps/data
+
+# socket 目录：deeptalk 与 deepapps 都要能读写。
+# 用 sticky bit 让两个非 root 进程都能创建/连接 socket；
+# 应用容器**不**挂载这个目录（否则任意应用都能伪造部署事件）。
+chmod 1777 /srv/dt-run
+```
+
+---
+
+## 3. 配置 `.env`
+
+```bash
+cd /srv/deepapps
+cp .env.example .env
+chmod 600 .env
+```
+
+必须改的三项：
+
+| 变量 | 说明 |
+| --- | --- |
+| `DEEPAPPS_API_KEY` | 32 字节随机串：`openssl rand -hex 32`；deeptalk 侧必须配同一个 |
+| `DOCKER_GID` | 上一步 `stat` 出来的 GID |
+| `DEEPAPPS_DATA_DIR` | 默认 `/srv/deepapps/data` |
+
+其余保持默认即可（全部配置项见 `configs/app.yaml` 注释）。
+
+---
+
+## 4. 首次部署
+
+镜像来自 `ghcr.io/xjqxz2/deepapps`。若目标机暂时拉不到 GHCR，
+也可以在服务器上用 `docker-compose.yml`（带 `build:`）本地构建：
+
+```bash
+cd /srv/deepapps
+# 方式 A：从 GHCR 拉（CI 推过镜像后）
+./deploy.sh latest
+
+# 方式 B：本地构建（首次或离线）
+git clone git@github.com:xjqxz2/deepapps.git /tmp/deepapps-src
+cd /tmp/deepapps-src && docker build -t ghcr.io/xjqxz2/deepapps:local .
+cd /srv/deepapps
+DEEPAPPS_IMAGE=ghcr.io/xjqxz2/deepapps DEEPAPPS_IMAGE_TAG=local ./deploy.sh local
+```
+
+部署成功标志：脚本最后打印 `部署成功`，且
+
+```bash
+curl -s localhost:9823/healthz
+# {"status":"ok","docker":"ok","builds":0,"undelivered":0,"version":"..."}
+docker logs --tail 30 deepapps
+```
+
+---
+
+## 5. 与 deeptalk 对接
+
+deepapps 用 `network_mode: host` 并把控制面绑在 `127.0.0.1:9823`。
+deeptalk 是容器，默认**连不到宿主的回环地址**，需要给它加一条 host-gateway：
+
+```yaml
+# /srv/deeptalk/docker-compose.prod.yml 的 deeptalk 服务下
+services:
+  deeptalk:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DEEPAPPS_BASE_URL: http://host.docker.internal:9823
+      DEEPAPPS_API_KEY: ${DEEPAPPS_API_KEY}
+```
+
+事件回调方向相反：deeptalk 在共享目录里监听 `/run/dt/internal.sock`，把同一宿主目录
+`/srv/dt-run` 挂进它自己的容器：
+
+```yaml
+    volumes:
+      - /srv/dt-run:/run/dt
+```
+
+**注意**：应用容器**不要**挂载 `/srv/dt-run`——那等于把「伪造部署事件」的能力交给 AI 生成的代码。
+
+反代应用流量时，deeptalk 有两种选择（都不需要它持有 docker.sock）：
+
+1. 读 `GET /v1/apps/:id` 里的 `container.ip` + `port`，直接反代（最简单；IP 会随重启变化，需在收到
+   `app.started` 时刷新）；
+2. 让 deeptalk 加入 `dt-u<uid>` 网络用容器名解析（隔离性弱一些，但不用管 IP 变化）。
+
+---
+
+## 6. 自动发布（GitHub Actions）
+
+`.github/workflows/docker.yml` 三段：`test` → `image`（推 GHCR）→ `deploy`（SSH 直传镜像）。
+
+需要在仓库里配置：
+
+| 类型 | 名称 | 值 |
+| --- | --- | --- |
+| secret | `DEPLOY_HOST` | 目标机地址 |
+| secret | `DEPLOY_USER` | 部署用户（建议 root 或 docker 组成员） |
+| secret | `DEPLOY_SSH_KEY` | 私钥（对应 `~/.ssh/authorized_keys`） |
+| secret | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -p 22 <host>` 的输出 |
+| var | `DEPLOY_ENABLED` | `true` 才允许 tag 自动部署 |
+| var | `DEPLOY_PATH` | `/srv/deepapps` |
+
+发布：`git tag v1.0.0 && git push origin v1.0.0`。
+
+---
+
+## 7. 回滚
+
+`deploy.sh` 会在健康检查失败时**自动**回到上一个 tag（`.env` 里的 `DEEPAPPS_IMAGE_TAG`）。
+
+手动回滚：
+
+```bash
+cd /srv/deepapps
+./deploy.sh <上一个 tag>
+```
+
+数据库回滚：`/srv/deepapps/backups/deepapps-<时间>.tar.gz`（每次部署前自动备份，保留 14 天）。
+恢复时先停容器，解开覆盖 `data/`，再启动。
+
+> **应用级回滚**是另一回事：`POST /v1/apps/:id/rollback {revision}`，用历史**镜像**秒级切回，
+> 不重新构建；镜像已被保留策略裁掉时返回 `image_gone`，只能重传源码重建。
+
+---
+
+## 8. 排障
+
+| 现象 | 排查 |
+| --- | --- |
+| `/healthz` 返回 503 | Docker 不可达。看容器是否加了 `group_add: docker GID`，socket 是否挂对 |
+| 应用起不来，日志 `connect: permission denied` | 同上，或 `/srv/deepapps/data` 权限不对（应归 10001） |
+| 健康检查一直超时 | 应用没有监听 `PORT` 指定的端口；或镜像的 CMD 不对 |
+| 事件一直 `undelivered` 增长 | deeptalk 没监听 `/run/dt/internal.sock`，或目录权限不对 |
+| `database is locked` | 只应出现在外部进程同时写库；deepapps 内部已单连接串行 |
+| 磁盘涨 | 检查保留策略是否生效：`docker images | grep deepapps`、`du -sh /srv/deepapps/data/src` |
+
+```bash
+# 强制对齐一次（容器与库不一致时首选）
+curl -s -X POST localhost:9823/v1/reconcile -H "X-Deepapps-Key: $KEY"
+
+# 看某应用详情（容器 IP、状态、版本历史）
+curl -s localhost:9823/v1/apps/<id> -H "X-Deepapps-Key: $KEY" -H 'X-Deepapps-Owner: 42'
+```
+
+---
+
+## 9. 安全清单（上线前逐项确认）
+
+- [ ] `.env` 权限 600，密钥不在仓库里
+- [ ] 控制面只监听 `127.0.0.1:9823`（不对公网暴露）
+- [ ] deepapps 容器**不是** root（`user: 10001:10001`）
+- [ ] `/srv/dt-run` 没挂进任何应用容器
+- [ ] 应用容器无宿主端口、无宿主目录挂载、无 `--privileged`
+- [ ] 基础镜像只走白名单（alpine 族）
+- [ ] 保留策略生效：`docker images | grep deepapps` 数量 ≤ revision 数

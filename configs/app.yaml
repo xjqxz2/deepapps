@@ -1,0 +1,116 @@
+# deepapps 默认配置
+#
+# 加载顺序（后者覆盖前者）：内置默认值 → 本文件 → app-{env}.yaml → DEEPAPPS_* 环境变量。
+# 生产环境**必须**用环境变量提供 DEEPAPPS_API_KEY，不要把密钥写进仓库。
+app:
+  # 应用名，仅用于日志标识
+  name: deepapps
+  # 运行环境：dev / prod
+  env: dev
+  # 命令面监听地址；生产建议只监听回环，由 deeptalk 通过宿主机访问
+  addr: 0.0.0.0:9823
+  # 调用方密钥（至少 16 字符，建议 32 字节随机串）
+  # 本地开发用的占位值；生产用 DEEPAPPS_API_KEY 覆盖
+  api_key: dev-deepapps-key-change-me
+  # 出参时间时区
+  timezone: Asia/Shanghai
+  # 数据根目录：源码、构建日志、SQLite 都在其下
+  data_dir: data
+  # 日志级别：debug / info / warn / error
+  log_level: info
+
+database:
+  # SQLite 文件名；相对路径基于 data_dir
+  dsn: deepapps.db
+
+docker:
+  # 唯一持有 docker.sock，以 docker 组身份运行
+  host: unix:///var/run/docker.sock
+  # 单次 API 调用超时（秒）
+  api_timeout_seconds: 30
+  # 与 daemon 协商 API 版本（目标机 Docker 较新时必须开）
+  negotiate_version: true
+
+build:
+  # 全局并行构建数
+  global_concurrency: 2
+  # 单用户并行构建数
+  per_owner_concurrency: 1
+  # 构建队列上限，满了返回 quota_exceeded
+  queue_size: 64
+  # 单次构建超时（10 分钟）
+  timeout: 10m
+  # 源码 tar 上限（40MB，与 deeptalk 侧取小者）
+  source_max_bytes: 41943040
+  # 解包总量上限（200MB，防 tar 炸弹）
+  unpack_max_bytes: 209715200
+  # 解包条目上限
+  unpack_max_files: 5000
+  # 构建日志落库上限（16KB）
+  log_tail_bytes: 16384
+  # 完整构建日志文件上限（1MB，仅排障用）
+  log_file_max_bytes: 1048576
+  # 构建期网络：bridge（需要装依赖）/ none（只跑纯静态）
+  network: bridge
+  # go kind 的模块代理（构建阶段）
+  goproxy: https://goproxy.cn,direct
+
+runtime:
+  # 默认与区间：调用方传值必须落在区间内
+  memory_mb_default: 128
+  memory_mb_min: 32
+  memory_mb_max: 2048
+  cpu_default: 0.5
+  cpu_min: 0.05
+  cpu_max: 4.0
+  port_default: 8080
+  # 非 root 不能绑定 1024 以下端口
+  port_min: 1024
+  # pids 上限，固定值，不可被调用方覆盖
+  pids_limit: 128
+  # 默认 TTL 与上限（7 天）
+  ttl_seconds_default: 3600
+  ttl_seconds_max: 604800
+  # 健康检查：总超时 60s、轮询 500ms、探测路径 /
+  health_timeout: 60s
+  health_interval: 500ms
+  health_path: /
+  # docker stop 宽限
+  stop_timeout: 10s
+  # 崩溃循环判定：窗口内重启次数达到阈值即判失败
+  crash_loop_window: 10m
+  crash_loop_count: 5
+
+recycle:
+  enabled: true
+  # 闲置阈值：30 分钟没有任何流量即回收；0 表示关闭闲置回收
+  idle: 30m
+  # 扫描周期
+  scan_interval: 30s
+  # 保留最近 3 个版本（外加当前运行版本）
+  retain_revisions: 3
+
+reconcile:
+  enabled: true
+  interval: 60s
+  # 收养「有 label 但库里没有」的容器（M1 验收项）
+  adopt_unknown_containers: true
+
+event:
+  # deeptalk 监听的 unix socket（共享卷）
+  socket: /run/dt/internal.sock
+  path: /internal/appd/events
+  timeout: 5s
+  # 1 次初始 + 5 次重试的退避间隔
+  retry_delays: [1s, 5s, 30s, 2m, 5m]
+  queue_size: 256
+  # 不同 app 的并行投递数
+  concurrency: 4
+  # 事件 detail 里日志尾部上限（4KB）
+  log_tail_bytes: 4096
+
+quota:
+  # 单用户应用数上限
+  apps_per_owner: 20
+  # 全站应用数上限
+  total_apps: 200

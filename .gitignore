@@ -1,0 +1,24 @@
+# 构建缓存（放在仓库内，避免写 $HOME 被沙箱拦；见 SPEC_v1.0.0.md 9.4）
+/.gocache/
+/.gomodcache/
+/.gopath/
+
+# 产物与数据
+/bin/
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# 本地密钥与配置覆盖
+/configs/secret.local.yaml
+/configs/app-local.yaml
+.env
+.env.*
+!.env.example
+
+# 编辑器与系统
+.idea/
+.vscode/
+*.swp
+.DS_Store

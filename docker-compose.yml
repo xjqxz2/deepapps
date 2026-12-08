@@ -1,0 +1,26 @@
+# 本地开发编排：在服务器/本机直接构建镜像。
+# 与 prod 的区别：有 build，镜像不用拉。
+name: deepapps
+
+services:
+  deepapps:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deepapps:local
+    container_name: deepapps-local
+    restart: unless-stopped
+    network_mode: host
+    user: "10001:10001"
+    group_add:
+      - "${DOCKER_GID:-996}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DEEPAPPS_DATA_DIR:-./data}:/app/data
+      - ${DEEPAPPS_RUN_DIR:-./.run}:/run/dt
+    environment:
+      TZ: Asia/Shanghai
+      DEEPAPPS_API_KEY: ${DEEPAPPS_API_KEY:?请设置 DEEPAPPS_API_KEY}
+      DEEPAPPS_ADDR: ${DEEPAPPS_ADDR:-127.0.0.1:9823}
+      DEEPAPPS_DATA_DIR: /app/data
+    stop_grace_period: 30s

@@ -1,0 +1,16 @@
+# 构建上下文瘦身：镜像里只需要源码、go.mod 与配置
+.git
+.gitignore
+.gocache
+.gomodcache
+.gopath
+bin
+data
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+backups
+docs
+tmp

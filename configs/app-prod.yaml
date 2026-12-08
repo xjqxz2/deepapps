@@ -1,0 +1,17 @@
+# 生产覆盖配置：只写与默认不同的项，其余沿用 app.yaml。
+# 注意：api_key / data_dir 由容器环境变量提供，不写在这里。
+app:
+  env: prod
+  # 生产只监听回环：deeptalk 通过宿主机（host-gateway）访问，
+  # 公网无法直接连到控制面，减少一处攻击面。
+  addr: 127.0.0.1:9823
+  log_level: info
+
+docker:
+  host: unix:///var/run/docker.sock
+
+build:
+  # 生产并发维持 2 / 1；单次构建超时放宽到 15 分钟（首次拉基础镜像较慢）
+  global_concurrency: 2
+  per_owner_concurrency: 1
+  timeout: 15m

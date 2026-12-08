@@ -1,0 +1,41 @@
+# 生产编排：只拉 GHCR 镜像，不在服务器上构建。
+#
+# 关键点：
+#   1. network_mode: host —— 应用容器跑在宿主 daemon 上、位于 dt-u<uid> 网络里，
+#      deepapps 要直连它们的 IP 做健康检查；Docker 默认隔离不同 bridge，容器内连不上。
+#   2. group_add: docker 组 GID —— 以非 root 身份拿到 /var/run/docker.sock 的读写权限。
+#   3. 只监听回环 —— 控制面不对公网暴露，deeptalk 通过宿主机访问。
+name: deepapps
+
+services:
+  deepapps:
+    image: ${DEEPAPPS_IMAGE:?请在 .env 设置 DEEPAPPS_IMAGE}:${DEEPAPPS_IMAGE_TAG:-latest}
+    container_name: deepapps
+    restart: unless-stopped
+    init: true
+    network_mode: host
+    # 非 root 运行（镜像内 uid/gid 10001）
+    user: "10001:10001"
+    # 宿主机 docker 组的 GID，用于读写 docker.sock（一般是 996 / 998 / 999）
+    group_add:
+      - "${DOCKER_GID:-996}"
+    volumes:
+      # 唯一持有 docker.sock 的进程
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 数据目录：源码、构建日志、SQLite
+      - ${DEEPAPPS_DATA_DIR:-/srv/deepapps/data}:/app/data
+      # 与 deeptalk 共享的事件 socket 目录（deeptalk 监听 /run/dt/internal.sock）
+      - ${DEEPAPPS_RUN_DIR:-/srv/dt-run}:/run/dt
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DEEPAPPS_CONFIG_DIR: /app/configs
+      DEEPAPPS_DATA_DIR: /app/data
+      DEEPAPPS_ADDR: ${DEEPAPPS_ADDR:-127.0.0.1:9823}
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
