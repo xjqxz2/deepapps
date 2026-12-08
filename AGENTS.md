@@ -29,6 +29,7 @@ deepapps 负责构建镜像、跑容器、做健康检查、按 TTL/闲置回收
 
 - Go 1.26 / Gin v1.12 / GORM v1.31 / SQLite（纯 Go 驱动 `glebarez/sqlite`，`CGO_ENABLED=0`）
 - Docker Engine API：官方 SDK `github.com/docker/docker v28.5.2+incompatible`
+- MCP：官方 SDK `github.com/modelcontextprotocol/go-sdk v1.8.0`（与 deeptalk 同版本），stdio 传输
 - 日志 `log/slog`；配置 `yaml.v3` + `DEEPAPPS_*` 环境变量
 - ID：小写 ULID（`app_` / `bld_` / `evt_` 前缀）
 - 无前端
@@ -53,6 +54,7 @@ internal
   event            事件 outbox + unix socket 投递（重试/续投）
   recycle          TTL 与闲置回收（判定是纯函数）
   reconcile        与 Docker 实况对齐、收养容器
+  mcp              MCP server：把控制面能力暴露成 13 个工具（stdio）
   model            ULID 与可注入时钟
   testutil         单测专用：临时库与测试配置
 pkg/tarload        安全解包（路径校验、体积限制）
@@ -91,6 +93,14 @@ DEEPAPPS_DATA_DIR=/tmp/deepapps-data \
 ./bin/deepapps
 ```
 
+MCP server（stdio，供 agent / 编辑器拉起）：
+
+```bash
+DEEPAPPS_BASE_URL=http://127.0.0.1:9823 \
+DEEPAPPS_API_KEY=<key> DEEPAPPS_OWNER=42 \
+./bin/deepapps mcp
+```
+
 **开发机没有 Docker daemon 是常态**：`internal/docker/fake.go` 是内存实现，
 单测全部基于它；真实 daemon 只在部署机上验证。
 
@@ -115,6 +125,9 @@ make smoke                                                                    # 
 | `pkg/tarload/unpack_test.go` | 路径穿越、链接丢弃、体积/条目限制 |
 | `internal/docker/errors_test.go` | daemon 不可用归一为 `docker_unavailable` |
 | `internal/app/lifecycle_test.go` | 创建/部署/停止/启动/回滚/回收/删除/越权/状态守卫 |
+| `internal/mcp/source_test.go` | 文件列表 → tar：路径穿越、重复、体积上限、可执行位 |
+| `internal/mcp/client_test.go` | 鉴权头、{code,msg} 映射、上传 Content-Length、探活容忍 503 |
+| `internal/mcp/tools_test.go` | 内存传输跑真实协议：13 个工具、删除需 confirm、错误码透传、参数透传 |
 
 ---
 
@@ -236,6 +249,17 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 
 启动时还会把遗留的 `building`/`starting` 收敛为 `failed`——否则应用会永远卡在中间态。
 
+### 7.9 MCP 面（`deepapps mcp`）
+
+- 形态：**stdio** MCP server，由客户端拉起；13 个工具，统一 `app_` 前缀。
+- **通过 HTTP 调控制面**，不直接调 internal：白名单/限额/owner 隔离只在服务端实现一次，
+  MCP 不能成为第二条绕过路径。
+- owner 来自 `DEEPAPPS_OWNER` 环境变量，工具参数里**没有** owner 字段；MCP **不暴露** `base_image`。
+- `app_deploy` 默认等待结果（轮询 build_id + 回取详情），返回 `success/status/container`；
+  失败用**正常结果**（`success=false` + `log_tail`）而不是协议错误——模型要靠这些信息向用户解释。
+- 删除必须 `confirm=true`，否则在 MCP 侧就拒绝且不发请求。
+- 约束：stdio 下 **stdout 是协议通道**，日志只能写 stderr。
+
 ---
 
 ## 8. 代码约定
@@ -270,6 +294,9 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 | Alpine 的 busybox 没有 httpd applet | 容器 exit 127 / `httpd: applet not found` | `apk add --no-cache busybox-extras`，CMD 用 `httpd` |
 | 内部拆除旧容器用 10s 优雅停止 | 回滚/部署白等 10 秒（busybox 不响应 SIGTERM） | 内部拆除用 2s 短 grace；只有显式 `POST /stop` 用 10s |
 | `/run/dt` 目录丢了执行位 | 容器内连 `stat` socket 都 Permission denied | 目录 `1777`（或共享组 `0770`）；socket 本身 `0666` 或 `0660`+共享组 |
+| MCP 往 stdout 打日志 | 客户端解析不了 JSON-RPC，表现为「连上了但没反应」 | stdio 模式下日志一律 stderr |
+| `map[string]any` 里塞 `json.RawMessage` | 输出变成 base64，模型看不懂 | 先 `json.Unmarshal` 成 `any` 再放进结果 |
+| 用 `/healthz` 判断 MCP 能否连上 | daemon 不可用时返回 503，启动日志天天误报「控制面不可达」 | 探活把 503 也算「HTTP 可达」 |
 
 ---
 
@@ -287,7 +314,8 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 
 ## 11. 文档索引
 
-- `SPEC_v1.0.0.md` — 接口契约：错误码、状态机、DDL、保留策略、安全边界、依赖清单
+- `SPEC_v1.0.0.md` — 命令面/事件面契约：错误码、状态机、DDL、保留策略、安全边界、依赖清单
+- `SPEC_v1.1.0.md` — **MCP 面契约**：13 个工具、错误传递、owner 与白名单边界、客户端接入
 - `SPEC.md` — 契约索引与版本记录
 - `README.md` — 快速上手
 - `INSTALL.md` — 部署手册（目标机初始化、GHCR、回滚、与 deeptalk 的对接）

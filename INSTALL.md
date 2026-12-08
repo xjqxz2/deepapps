@@ -133,6 +133,50 @@ docker exec deepapps ls -l /run/dt/internal.sock
 
 ---
 
+## 5.5 MCP Server 接入
+
+镜像里已经带上 `mcp` 子命令，不需要额外部署。MCP 是 **stdio** 进程，由客户端拉起，
+通过 HTTP 访问 `127.0.0.1:9823`，所以它必须跑在**能访问控制面的地方**（推荐部署机上用
+`docker exec` 进容器跑）：
+
+```bash
+KEY=$(grep '^DEEPAPPS_API_KEY=' /srv/deepapps/.env | cut -d= -f2)
+docker exec -i -e DEEPAPPS_API_KEY="$KEY" -e DEEPAPPS_OWNER=42 \
+  -e DEEPAPPS_BASE_URL=http://127.0.0.1:9823 \
+  deepapps /app/deepapps mcp
+```
+
+自检（不发请求也能验证协议）：
+
+```bash
+printf '%s\n' \
+ '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}' \
+ '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+ '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+| docker exec -i -e DEEPAPPS_API_KEY="$KEY" -e DEEPAPPS_OWNER=42 \
+    -e DEEPAPPS_BASE_URL=http://127.0.0.1:9823 \
+    deepapps /app/deepapps mcp 2>/dev/null | tail -1 | head -c 300
+```
+
+客户端里配置成：
+
+```json
+{
+  "mcpServers": {
+    "deepapps": {
+      "command": "docker",
+      "args": ["exec", "-i",
+               "-e", "DEEPAPPS_API_KEY=<key>",
+               "-e", "DEEPAPPS_OWNER=42",
+               "-e", "DEEPAPPS_BASE_URL=http://127.0.0.1:9823",
+               "deepapps", "/app/deepapps", "mcp"]
+    }
+  }
+}
+```
+
+注意：`DEEPAPPS_OWNER` 决定这个 MCP 实例能操作谁的应用，**不同用户要起不同实例**。
+
 ## 6. 自动发布（GitHub Actions）
 
 `.github/workflows/docker.yml` 三段：`test` → `image`（推 GHCR）→ `deploy`（SSH 直传镜像）。

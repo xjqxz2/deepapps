@@ -60,6 +60,40 @@ curl -s -X POST localhost:9823/v1/apps \
 `build_failed`、`container_gone`、`image_gone`、`source_too_large`…）。完整契约见
 [SPEC_v1.0.0.md](SPEC_v1.0.0.md)。
 
+## MCP Server（给 agent 用）
+
+同一个二进制带一个 stdio MCP server，把控制面能力暴露成 13 个工具，agent / 编辑器可直接
+完成「建应用 → 传源码 → 部署 → 排障」：
+
+```bash
+DEEPAPPS_BASE_URL=http://127.0.0.1:9823 \
+DEEPAPPS_API_KEY=<key> DEEPAPPS_OWNER=42 \
+./bin/deepapps mcp
+```
+
+工具：`app_list` / `app_get` / `app_create` / `app_put_files` / `app_deploy` /
+`app_build_status` / `app_start` / `app_stop` / `app_restart` / `app_rollback` /
+`app_logs` / `app_delete` / `app_reconcile`。
+
+客户端配置示例（跑在部署机上时）：
+
+```json
+{
+  "mcpServers": {
+    "deepapps": {
+      "command": "docker",
+      "args": ["exec", "-i",
+               "-e", "DEEPAPPS_API_KEY=<key>", "-e", "DEEPAPPS_OWNER=42",
+               "-e", "DEEPAPPS_BASE_URL=http://127.0.0.1:9823",
+               "deepapps", "/app/deepapps", "mcp"]
+    }
+  }
+}
+```
+
+边界：owner 由环境变量固定（工具参数里没有 owner）、MCP 不暴露 `base_image`、
+删除必须 `confirm=true`。完整契约见 [SPEC_v1.1.0.md](SPEC_v1.1.0.md)。
+
 ## 设计要点
 
 - **每用户一个网络** `dt-u<uid>`，应用容器只加入自己的网络，不发布宿主端口。
