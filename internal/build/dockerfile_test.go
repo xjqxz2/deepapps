@@ -26,7 +26,8 @@ func TestGenerateDockerfile(t *testing.T) {
 				"FROM alpine:3.20",
 				"USER 65532:65532",
 				"EXPOSE 8080",
-				`CMD ["busybox","httpd","-f","-p","8080","-h","/app"]`,
+				"busybox-extras", // Alpine 把 httpd 拆到了这个包里
+				`CMD ["httpd","-f","-p","8080","-h","/app"]`,
 			},
 			notWant: []string{"nginx", "root", "FROM ubuntu"},
 		},

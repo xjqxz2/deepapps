@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// forceStopGrace 是「内部拆除旧容器」时的停止宽限。
+//
+// 与 runtime.stop_timeout（默认 10s，用于显式 POST /stop）区分开：
+// 部署/回滚/重建路径上我们马上就要删掉容器，没必要等它优雅退出。
+const forceStopGrace = 2 * time.Second
+
 // 探活的超时常量：TCP 连接 1s、HTTP 整体 2s。
 // 健康检查是同步流程的一部分，超时太长会把 start 接口拖成分钟级。
 const (

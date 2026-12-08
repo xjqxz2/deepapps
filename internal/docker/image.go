@@ -1,12 +1,11 @@
 package docker
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -14,13 +13,8 @@ import (
 	"github.com/docker/docker/api/types/image"
 )
 
-// 构建上下文与日志的硬上限，防止异常输出把内存吃光。
-const (
-	// maxBuildContextBytes 是发送给 daemon 的 tar 上限（只有 Dockerfile，正常 < 8KB）。
-	maxBuildContextBytes = 1 << 20
-	// buildTailMaxBytes 是累积的构建日志尾部上限；业务层会再按配置截断。
-	buildTailMaxBytes = 64 << 10
-)
+// buildTailMaxBytes 是累积的构建日志尾部上限；业务层会再按配置截断。
+const buildTailMaxBytes = 64 << 10
 
 // buildMessage 是 daemon 构建流里的一条 JSON 消息。
 // 只解出需要的字段：stream 是正常输出，errorDetail/error 是失败原因，aux 里可能带镜像 ID。
@@ -49,25 +43,13 @@ func (e *Engine) BuildImage(ctx context.Context, spec BuildSpec) (*BuildResult, 
 		return nil, fmt.Errorf("Dockerfile 为空")
 	}
 
-	// 1) 把 Dockerfile 打进 tar 流；这就是全部构建上下文。
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	body := []byte(spec.Dockerfile)
-	if err := tw.WriteHeader(&tar.Header{
-		Name: "Dockerfile",
-		Mode: 0o644,
-		Size: int64(len(body)),
-	}); err != nil {
-		return nil, fmt.Errorf("写构建上下文头: %w", err)
+	// 1) 校验上下文目录。只发 Dockerfile 会让 COPY 拿到空目录，是真实踩过的坑。
+	srcInfo, err := os.Stat(spec.ContextDir)
+	if err != nil {
+		return nil, fmt.Errorf("读取构建上下文 %s: %w", spec.ContextDir, err)
 	}
-	if _, err := tw.Write(body); err != nil {
-		return nil, fmt.Errorf("写构建上下文内容: %w", err)
-	}
-	if err := tw.Close(); err != nil {
-		return nil, fmt.Errorf("关闭构建上下文: %w", err)
-	}
-	if buf.Len() > maxBuildContextBytes {
-		return nil, fmt.Errorf("构建上下文过大: %d 字节", buf.Len())
+	if !srcInfo.IsDir() {
+		return nil, fmt.Errorf("构建上下文不是目录: %s", spec.ContextDir)
 	}
 
 	// 2) 组装构建参数。
@@ -89,7 +71,17 @@ func (e *Engine) BuildImage(ctx context.Context, spec BuildSpec) (*BuildResult, 
 		Version: build.BuilderVersion("1"),
 	}
 
-	resp, err := e.cli.ImageBuild(ctx, &buf, opts)
+	// 用 io.Pipe 边打包边发送：源码最大 40MB，全量放内存没必要，
+	// 而且流式发送能让 daemon 一边收一边开始构建。
+	pr, pw := io.Pipe()
+	go func() {
+		_, werr := writeBuildContext(pw, spec.Dockerfile, spec.ContextDir, srcInfo)
+		// CloseWithError 会把错误透传给 ImageBuild 的读取端。
+		_ = pw.CloseWithError(werr)
+	}()
+	defer func() { _ = pr.Close() }()
+
+	resp, err := e.cli.ImageBuild(ctx, pr, opts)
 	if err != nil {
 		return nil, normalize(err)
 	}

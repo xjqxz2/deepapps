@@ -98,6 +98,31 @@ func dalMarkAttempt(ctx context.Context, db *gorm.DB, id string, attempts int, n
 		}).Error
 }
 
+// dalAbandonBeforeLast 把「除最后一条以外」的未投递事件标记为放弃。
+//
+// 用途：应用被删除后，它历史事件已经没有接收方意义（deeptalk 侧应用也没了），
+// 继续按 6 次退避重试只是白耗；但**最后一条 app.deleted 必须保留**，
+// 所以这里用「seq < MAX(seq)」而不是全删。
+func dalAbandonBeforeLast(ctx context.Context, db *gorm.DB, appID string, giveUpAttempt int) (int64, error) {
+	// 先取该 app 最大 seq，再用它做条件更新（SQLite 支持子查询，但显式取一次更好排错）。
+	var maxSeq int64
+	row := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(seq), 0) FROM events WHERE app_id = ?", appID).Row()
+	if err := row.Scan(&maxSeq); err != nil {
+		return 0, err
+	}
+	if maxSeq <= 0 {
+		return 0, nil
+	}
+	tx := db.WithContext(ctx).Model(&EventRow{}).
+		Where("app_id = ? AND delivered_at IS NULL AND seq < ?", appID, maxSeq).
+		Updates(map[string]any{
+			"attempts":        giveUpAttempt,
+			"next_attempt_at": nil,
+			"last_error":      "app deleted, event abandoned",
+		})
+	return tx.RowsAffected, tx.Error
+}
+
 // dalCountUndelivered 统计未投递数量（健康检查与排障用）。
 func dalCountUndelivered(ctx context.Context, db *gorm.DB) (int64, error) {
 	var n int64

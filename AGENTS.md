@@ -179,7 +179,7 @@ worker 等配额，挡住别的用户），而是调度器每轮只挑满足并�
 
 | kind | 运行镜像 | 入口 |
 | --- | --- | --- |
-| `static` | `alpine:3.20` | `busybox httpd -f -p 8080 -h /app` |
+| `static` | `alpine:3.20` + `busybox-extras` | `httpd -f -p 8080 -h /app`（busybox 的 httpd，Alpine 拆到 extras 包） |
 | `node` | `node:22-alpine` | `npm start` |
 | `python` | `python:3.12-alpine` | `python app.py` |
 | `go` | `golang:1.26-alpine` 构建 + `alpine:3.20` 运行 | 静态二进制 |
@@ -266,6 +266,10 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 | 健康检查探测自身可能 5xx | 放流量进去把错误暴露给用户 | 判据是「TCP 通 且 HTTP < 500」 |
 | `npm ci` 没有 lock 文件 | COPY/构建直接失败 | 模板用 `package*.json` 静态前缀通配 |
 | 把 socket 目录给应用容器挂载 | 任意应用都能伪造部署事件 | `/run/dt` 只挂给 deeptalk 与 deepapps |
+| 只把 Dockerfile 当构建上下文 | 镜像里只有 Dockerfile，页面全 404 **但健康检查能过**（404 < 500） | 上下文必须把源码目录一起打成 tar 流推给 daemon |
+| Alpine 的 busybox 没有 httpd applet | 容器 exit 127 / `httpd: applet not found` | `apk add --no-cache busybox-extras`，CMD 用 `httpd` |
+| 内部拆除旧容器用 10s 优雅停止 | 回滚/部署白等 10 秒（busybox 不响应 SIGTERM） | 内部拆除用 2s 短 grace；只有显式 `POST /stop` 用 10s |
+| `/run/dt` 目录丢了执行位 | 容器内连 `stat` socket 都 Permission denied | 目录 `1777`（或共享组 `0770`）；socket 本身 `0666` 或 `0660`+共享组 |
 
 ---
 

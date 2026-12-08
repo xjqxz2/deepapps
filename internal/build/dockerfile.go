@@ -158,16 +158,20 @@ func GenerateDockerfile(opt DockerfileOptions) (string, error) {
 
 	switch opt.Kind {
 	case KindStatic:
-		// busybox httpd 用 -f（前台）运行，否则容器起来就退出了。
+		// Alpine 的 busybox 默认**没有编译 httpd applet**，httpd 被拆到了 busybox-extras 包里
+		// （/usr/sbin/httpd 是指向 busybox-extras 的软链）。所以这里显式装它——
+		// 走的仍然是 busybox 的 httpd，不是 nginx，运行路径依旧只有一条。
+		// `-f` 表示前台运行，否则容器启完立刻退出。
 		return strings.Join([]string{
 			"# 由 deepapps 生成；不接受用户提供的 Dockerfile",
 			"FROM " + ImageAlpine,
-			"RUN mkdir -p /app /data && chown -R " + runUIDAlpine + " /data",
+			"RUN apk add --no-cache busybox-extras \\",
+			" && mkdir -p /app /data && chown -R " + runUIDAlpine + " /data",
 			"WORKDIR /app",
 			"COPY . /app",
 			"USER " + runUIDAlpine,
 			"EXPOSE " + port,
-			`CMD ["busybox","httpd","-f","-p","` + port + `","-h","/app"]`,
+			`CMD ["httpd","-f","-p","` + port + `","-h","/app"]`,
 			"",
 		}, "\n"), nil
 

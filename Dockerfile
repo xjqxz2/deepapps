@@ -1,11 +1,14 @@
-# syntax=docker/dockerfile:1.7
 # deepapps 单镜像：多阶段编译 → Alpine 运行层。
-# 运行层刻意保持最小：只需要 ca-certificates（https 回调/拉镜像）、tzdata（时区）、wget（健康检查）。
+# 运行层刻意保持最小：只需要 ca-certificates（https）、tzdata（时区）、wget（健康检查）。
+#
+# 兼容性说明：这里刻意**不使用** BuildKit 专有语法（`--mount=type=cache`、`FROM --platform=$BUILDPLATFORM`），
+# 因为目标机可能没有 buildx 插件，只有 legacy builder。层缓存交给 CI 的
+# docker/build-push-action 的 cache-from/cache-to 处理，效果等效。
 
 ARG GO_VERSION=1.26
 
 # ---------- 编译阶段 ----------
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
+FROM golang:${GO_VERSION}-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG VERSION=dev
@@ -19,12 +22,10 @@ WORKDIR /src
 
 # 先只拷依赖清单，最大化利用层缓存
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod \
-    GOPROXY=${GOPROXY} go mod download
+RUN GOPROXY=${GOPROXY} go mod download
 
 COPY . ./
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
     -o /out/deepapps ./cmd/deepapps
@@ -44,6 +45,10 @@ RUN apk add --no-cache ca-certificates tzdata wget \
 WORKDIR /app
 COPY --from=build /out/deepapps /app/deepapps
 COPY configs/ /app/configs/
+
+# 兜底：COPY 会保留源文件的权限位。历史上踩过「本地文件是 600，镜像里非 root 用户读不了配置」
+# 的坑，所以这里强制归一属主与「可读可进入」权限（X 只给目录加执行位）。
+RUN chown -R deepapps:deepapps /app/configs && chmod -R a+rX /app/configs
 
 # 非 root 运行：容器本身也不该有 root 权限，真正的特权边界在 docker.sock 的组权限上。
 USER deepapps

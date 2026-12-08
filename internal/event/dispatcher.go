@@ -193,6 +193,9 @@ func (d *Dispatcher) recordFailure(ctx context.Context, row *EventRow, attempt i
 		}
 		d.logger.Error("事件投递最终失败，放弃",
 			"event_id", row.ID, "seq", row.Seq, "type", row.Type, "app_id", row.AppID, "err", reason)
+		// 放弃也要唤醒：同一 app 的下一条事件现在才允许投递，
+		// 否则要等下一个 5s 巡检才开始，队列排空会慢一个数量级。
+		d.Notify()
 		return
 	}
 

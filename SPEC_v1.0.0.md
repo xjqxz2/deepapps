@@ -1042,7 +1042,7 @@ dalMarkAttempt(ctx, db, id, attempts, nextAt, lastErr) error
 
 | kind | 基础镜像 | 说明 |
 | --- | --- | --- |
-| `static` | `alpine:3.20` | busybox httpd，镜像约 8MB，构建 1–3s |
+| `static` | `alpine:3.20` + `busybox-extras` | busybox httpd（Alpine 拆包），镜像约 9MB，构建 2–4s |
 | `node` | `node:22-alpine` | npm 生产依赖 |
 | `python` | `python:3.12-alpine` | pip 依赖 |
 | `go` | `golang:1.26-alpine`（构建阶段）+ `alpine:3.20`（运行阶段） | 多阶段，静态二进制 |

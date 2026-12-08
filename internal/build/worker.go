@@ -70,6 +70,7 @@ func (s *Service) process(ctx context.Context, job Job) {
 
 	res, err := s.engine.BuildImage(buildCtx, docker.BuildSpec{
 		Tag:         ImageTag(job.AppID, job.Revision),
+		ContextDir:  s.cfg.SourceDir(job.AppID, job.Revision),
 		Dockerfile:  files.content,
 		NetworkMode: s.cfg.Build.Network,
 		Timeout:     timeout,

@@ -505,7 +505,8 @@ func (s *Service) Recycle(ctx context.Context, a *App, reason string, uptime int
 	defer unlock()
 
 	if a.ContainerName != "" {
-		if err := s.engine.StopContainer(ctx, a.ContainerName, s.cfg.Runtime.StopTimeout); err != nil {
+		// 回收是「释放资源」语义，用短 grace。
+		if err := s.engine.StopContainer(ctx, a.ContainerName, forceStopGrace); err != nil {
 			return err
 		}
 		if err := s.engine.RemoveContainer(ctx, a.ContainerName); err != nil {
@@ -575,6 +576,14 @@ func (s *Service) Delete(ctx context.Context, owner uint64, id string) (map[stri
 
 	// 事件必须在删除前入 outbox。
 	s.publish(ctx, a, a.Revision, event.TypeAppDeleted, nil, event.AppDeletedDetail{Revision: a.Revision})
+	// 历史事件已经没有接收方意义：标记放弃，只留刚发出的 app.deleted 继续投递。
+	if s.events != nil {
+		if n, err := s.events.AbandonPendingExceptLast(ctx, a.ID); err != nil {
+			s.logger.Warn("放弃历史事件失败", "app_id", a.ID, "err", err)
+		} else if n > 0 {
+			s.logger.Info("已放弃历史事件", "app_id", a.ID, "count", n)
+		}
+	}
 
 	removed := map[string]int{"containers": 0, "volumes": 0, "images": 0, "source_dirs": 0}
 
@@ -681,7 +690,8 @@ func (s *Service) markRunning(ctx context.Context, a *App, revision uint32, imag
 // markStartFailed 记录启动失败并清理半成品容器。
 func (s *Service) markStartFailed(ctx context.Context, a *App, revision uint32, cause error) {
 	if a.ContainerName != "" {
-		_ = s.engine.StopContainer(ctx, a.ContainerName, s.cfg.Runtime.StopTimeout)
+		// 失败清理同样用短 grace：容器已经跑不起来了，没必要再等它优雅退出。
+		_ = s.engine.StopContainer(ctx, a.ContainerName, forceStopGrace)
 		_ = s.engine.RemoveContainer(ctx, a.ContainerName)
 	}
 	msg := cause.Error()

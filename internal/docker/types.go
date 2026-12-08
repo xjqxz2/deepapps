@@ -85,7 +85,11 @@ type LogResult struct {
 
 // BuildSpec 描述一次镜像构建。
 type BuildSpec struct {
-	Tag         string            // 目标镜像名 deepapps/<app>:r<N>
+	Tag string // 目标镜像名 deepapps/<app>:r<N>
+	// ContextDir 是构建上下文根目录（某版本的源码目录）。
+	// 必须一起打包推给 daemon：`COPY . /app` 依赖它，只发 Dockerfile 会导致
+	// 镜像里只有 Dockerfile 一个文件，容器起来后访问任何页面都是 404。
+	ContextDir  string
 	Dockerfile  string            // 由 deepapps 生成的 Dockerfile 文本
 	NetworkMode string            // 构建期网络：bridge / none
 	BuildArgs   map[string]string // 构建参数（GOFLAGS/GOPROXY 等）

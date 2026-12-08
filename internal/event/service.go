@@ -140,6 +140,16 @@ func (s *Service) insertOne(ctx context.Context, req PublishRequest, detailJSON 
 	return tx.Commit().Error
 }
 
+// AbandonPendingExceptLast 在应用被删除时调用：把除最后一条以外的未投递事件
+// 直接标记为放弃，避免它们继续重试占着同 app 的串行通道。
+//
+// 最后一条保留的是 app.deleted——它才是 deeptalk 真正需要的那条。
+func (s *Service) AbandonPendingExceptLast(ctx context.Context, appID string) (int64, error) {
+	// 放弃值取「重试上限+1」，与 dispatcher 的判定口径一致（attempts <= max 才投递）。
+	giveUp := len(s.cfg.Event.RetryDelays) + 1
+	return dalAbandonBeforeLast(ctx, s.db, appID, giveUp)
+}
+
 // Undelivered 统计未投递事件数，用于 /healthz 与排障。
 func (s *Service) Undelivered(ctx context.Context) (int64, error) {
 	return dalCountUndelivered(ctx, s.db)

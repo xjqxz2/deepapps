@@ -32,10 +32,13 @@ chmod +x /srv/deepapps/deploy.sh
 # 数据目录必须归容器内的 uid 10001 所有，否则启动后无法写 SQLite 与源码
 chown -R 10001:10001 /srv/deepapps/data
 
-# socket 目录：deeptalk 与 deepapps 都要能读写。
-# 用 sticky bit 让两个非 root 进程都能创建/连接 socket；
+# 事件 socket 目录：deeptalk(uid?) 与 deepapps(uid 10001) 都要能连接。
+# 注意 1777 的末位是**执行位**——目录没有 x 就无法进入，可能连 stat 都报 Permission denied。
 # 应用容器**不**挂载这个目录（否则任意应用都能伪造部署事件）。
 chmod 1777 /srv/dt-run
+
+# 校验：应有 drwxrwxrwt
+ls -ld /srv/dt-run
 ```
 
 ---
@@ -104,7 +107,16 @@ services:
 ```
 
 事件回调方向相反：deeptalk 在共享目录里监听 `/run/dt/internal.sock`，把同一宿主目录
-`/srv/dt-run` 挂进它自己的容器：
+`/srv/dt-run` 挂进它自己的容器。**socket 必须让 uid 10001 能连接**——用 `chmod 0666`，
+或建一个两边都在的组用 `0660`：
+
+```bash
+# deeptalk 启动后执行（或写进它的 entrypoint）
+chmod 0666 /srv/dt-run/internal.sock
+# 校验：容器内应能看到并连接
+docker exec deepapps ls -l /run/dt/internal.sock
+```
+
 
 ```yaml
     volumes:

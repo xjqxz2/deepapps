@@ -76,8 +76,11 @@ func (s *Service) bringUp(ctx context.Context, a *App, image string, revision ui
 		if view.Image == image && !view.Running() {
 			reuse = true
 		} else {
-			// 停掉旧容器再删：直接强制删除在极端情况下可能留下未释放的网络端点。
-			_ = s.engine.StopContainer(ctx, name, s.cfg.Runtime.StopTimeout)
+			// 停掉旧容器再删。这里刻意用**短 grace**（forceStopGrace）：
+			// 部署/回滚要求「秒级切换」，而多数精简镜像（busybox httpd、无信号处理的
+			// 脚本应用）根本不响应 SIGTERM，用 10s 宽限会让每次切换白等 10 秒。
+			// 数据在命名卷里，容器进程被强杀不影响数据。
+			_ = s.engine.StopContainer(ctx, name, forceStopGrace)
 			if err := s.engine.RemoveContainer(ctx, name); err != nil {
 				return 0, nil, fmt.Errorf("删除旧容器: %w", err)
 			}
