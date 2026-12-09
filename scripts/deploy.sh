@@ -62,9 +62,20 @@ if [ "${SKIP_PULL:-0}" = "1" ]; then
   echo "SKIP_PULL=1，跳过拉取（使用本机镜像 ${IMAGE_REPO}:${TAG}）"
 else
   echo "拉取镜像 ${IMAGE_REPO}:${TAG} ..."
-  if ! DEEPAPPS_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" pull; then
+  # 镜像源会抽风：重试 5 次、每次间隔 5 秒（与 deepbbs 一致）。
+  pull_ok=0
+  for attempt in 1 2 3 4 5; do
+    if DEEPAPPS_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" pull; then
+      pull_ok=1
+      break
+    fi
+    echo "镜像拉取失败（第 ${attempt}/5 次），5 秒后重试..." >&2
+    sleep 5
+  done
+  if [ "$pull_ok" -ne 1 ]; then
+    # 与 deepbbs 的唯一区别：本机已有该 tag 时允许回退（手工构建镜像的场景）。
     if docker image inspect "${IMAGE_REPO}:${TAG}" >/dev/null 2>&1; then
-      echo "拉取失败，但本机已有该 tag，继续使用本地镜像"
+      echo "拉取失败，但本机已有 ${IMAGE_REPO}:${TAG}，继续使用本地镜像" >&2
     else
       echo "拉取失败且本机没有 ${IMAGE_REPO}:${TAG}，终止部署" >&2
       exit 1

@@ -131,6 +131,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      # 需要仓库里的 deploy.sh / compose 来同步到目标机
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Check deploy switch
         id: gate
         env:
@@ -149,6 +153,9 @@ jobs:
 
       # 镜像不在 CI 里搬运：目标机自己从 registry 拉（.env 里配国内镜像源），
       # 省掉 docker save | ssh | docker load 这一大段，也和 deepbbs 完全一致。
+      #
+      # 顺带把 deploy.sh 与 compose 文件同步过去：否则改了部署脚本却永远跑服务器上的旧版，
+      # 这类问题极难发现（部署"成功"但行为不对）。用 install 原子替换，避免写到一半被打断。
       - name: Deploy over SSH
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -166,7 +173,16 @@ jobs:
           chmod 600 ~/.ssh/deepapps_deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-          ssh -p "$DEPLOY_PORT" -i ~/.ssh/deepapps_deploy \
-            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$DEPLOY_PATH' && ./deploy.sh '$IMAGE_TAG'"
+
+          SSH="ssh -p $DEPLOY_PORT -i $HOME/.ssh/deepapps_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          SCP="scp -P $DEPLOY_PORT -i $HOME/.ssh/deepapps_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+
+          # 1) 同步部署资产（同一次提交里的版本）
+          $SCP scripts/deploy.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.deploy.sh.new"
+          $SCP docker-compose.prod.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.docker-compose.prod.yml.new"
+          $SSH "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && \
+            install -m 755 .deploy.sh.new deploy.sh && rm -f .deploy.sh.new && \
+            install -m 644 .docker-compose.prod.yml.new docker-compose.prod.yml && rm -f .docker-compose.prod.yml.new"
+
+          # 2) 部署
+          $SSH "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && ./deploy.sh '$IMAGE_TAG'"
