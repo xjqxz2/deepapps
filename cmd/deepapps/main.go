@@ -89,6 +89,7 @@ func runMCP(args []string) error {
 	}
 
 	return mcp.Run(context.Background(), mcp.ServerConfig{
+		Version: version,
 		ClientConfig: mcp.ClientConfig{
 			BaseURL: baseURL,
 			APIKey:  os.Getenv("DEEPAPPS_API_KEY"),

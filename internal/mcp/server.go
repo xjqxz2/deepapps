@@ -39,6 +39,9 @@ const serverInstructions = `你是 deepapps 的运维助手。deepapps 负责把
 type ServerConfig struct {
 	// ClientConfig 决定连哪个控制面、以谁的身份。
 	ClientConfig
+	// Version 是自报版本，跟随二进制构建版本（main 注入）。
+	// 写死常量会出现「二进制 v1.1.3、MCP 自报 1.1.0」这种对不上的情况，排障时很误导。
+	Version string
 	// Logger 用于诊断（stdio 传输下日志只能写 stderr，不能污染 stdout 的协议流）。
 	Logger *slog.Logger
 }
@@ -78,9 +81,13 @@ func Run(ctx context.Context, cfg ServerConfig) error {
 	}
 	cancel()
 
+	implVersion := cfg.Version
+	if implVersion == "" {
+		implVersion = "dev"
+	}
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "deepapps",
-		Version: "1.1.0",
+		Version: implVersion,
 	}, &mcpsdk.ServerOptions{Instructions: serverInstructions})
 
 	s.registerTools(server)
