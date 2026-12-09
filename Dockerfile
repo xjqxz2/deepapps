@@ -53,13 +53,14 @@ RUN chown -R deepapps:deepapps /app/configs && chmod -R a+rX /app/configs
 # 非 root 运行：容器本身也不该有 root 权限，真正的特权边界在 docker.sock 的组权限上。
 USER deepapps
 
-ENV TZ=Asia/Shanghai \
-    DEEPAPPS_CONFIG_DIR=/app/configs \
-    DEEPAPPS_DATA_DIR=/app/data \
-    DEEPAPPS_ADDR=127.0.0.1:9823
+# 这里**只**留时区。监听地址、数据目录、MCP 端口等一律由 configs/app-prod.yaml 决定：
+# 镜像里写死 ENV 会盖掉 yaml（环境变量优先级最高），改配置就必须改镜像，非常难受。
+# 工作目录是 /app，所以默认的 configs/ 正好是 /app/configs，不需要 CONFIG_DIR。
+ENV TZ=Asia/Shanghai
 
 VOLUME ["/app/data"]
-EXPOSE 9823
+# 仅作文档用途：9823 命令面、9824 MCP 端点（实际监听地址看 app-prod.yaml）
+EXPOSE 9823 9824
 
 # 健康检查打 /healthz：Docker 不可达时它会返回 503，部署脚本据此回滚。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
