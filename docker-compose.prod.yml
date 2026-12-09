@@ -32,6 +32,9 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       DEEPAPPS_API_KEY: ${DEEPAPPS_API_KEY:?请在 .env 设置 DEEPAPPS_API_KEY}
+      # 唯一用途是「选择加载哪个配置文件」（app-{env}.yaml），不是应用配置。
+      # 少了它就会退回 app.yaml 的 dev 默认值——曾经因此把控制面监听到了 0.0.0.0。
+      DEEPAPPS_ENV: ${DEEPAPPS_ENV:-prod}
     stop_grace_period: 30s
     logging:
       driver: json-file

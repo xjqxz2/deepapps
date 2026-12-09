@@ -13,6 +13,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,6 +219,22 @@ func Default() *Config {
 	}
 }
 
+// isLoopbackAddr 判断监听地址是否只绑回环。
+//
+// 空 host（如 ":9823"）按「所有网卡」处理，算不安全。
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	switch strings.Trim(host, "[]") {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	default:
+		return false
+	}
+}
+
 // Load 读取配置文件并应用环境变量覆盖。
 // configDir 为空时按 DEEPAPPS_CONFIG_DIR → "configs" 查找；文件不存在时只提示，不报错
 // （容器里通常全用环境变量，挂不出配置文件不应该起不来）。
@@ -379,6 +396,17 @@ func (c *Config) Validate() error {
 	}
 	if c.App.Addr == "" {
 		return fmt.Errorf("app.addr 不能为空")
+	}
+	if c.App.Env == "prod" {
+		// 这个进程持有 docker.sock：控制面一旦监听非回环地址，等于把容器管理权限
+		// 交给了整个网络。生产环境强制回环，配错直接拒绝启动——
+		// 静默回退到 0.0.0.0 是真实发生过的事故。
+		if !isLoopbackAddr(c.App.Addr) {
+			return fmt.Errorf("app.env=prod 时 app.addr 必须是回环地址（当前 %q）：控制面持有 docker.sock，不允许对外监听", c.App.Addr)
+		}
+		if c.MCP.Enabled && !isLoopbackAddr(c.MCP.Listen) {
+			return fmt.Errorf("app.env=prod 时 mcp.listen 必须是回环地址（当前 %q）", c.MCP.Listen)
+		}
 	}
 	if _, err := time.LoadLocation(c.timezone()); err != nil {
 		return fmt.Errorf("app.timezone 非法: %w", err)

@@ -319,6 +319,8 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 | MCP 往 stdout 打日志 | 客户端解析不了 JSON-RPC，表现为「连上了但没反应」 | stdio 模式下日志一律 stderr |
 | `map[string]any` 里塞 `json.RawMessage` | 输出变成 base64，模型看不懂 | 先 `json.Unmarshal` 成 `any` 再放进结果 |
 | 用 `/healthz` 判断 MCP 能否连上 | daemon 不可用时返回 503，启动日志天天误报「控制面不可达」 | 探活把 503 也算「HTTP 可达」 |
+| 去掉 `DEEPAPPS_ENV` 或改配置后没注意 | `app-prod.yaml` 不加载，回退 app.yaml 的 `0.0.0.0:9823`，**把持有 docker.sock 的控制面暴露到网络** | `prepare/Validate` 在 prod 强制校验回环地址；compose 显式传 `DEEPAPPS_ENV` |
+| 镜像里用 `ENV` 写死配置 | 环境变量优先级最高，`app.yaml` 改了也不生效，还很难发现 | 镜像只留 `TZ`；配置一律进 `configs/app*.yaml` |
 
 ---
 
