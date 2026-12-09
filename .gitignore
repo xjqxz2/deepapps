@@ -22,3 +22,8 @@
 .vscode/
 *.swp
 .DS_Store
+
+# CI 部署密钥（绝不提交）
+.deploy_key
+.deploy_key.pub
+.deploy_known_hosts

@@ -136,10 +136,14 @@ make smoke                                                                    # 
 拓扑：deepapps 跑在目标机上，**唯一**持有 `/var/run/docker.sock`，以非 root + docker 组运行。
 
 ```text
-GitHub Actions → ghcr.io/xjqxz2/deepapps
-               → docker save | ssh | docker load
-               → /srv/deepapps/deploy.sh <tag>
+GitHub Actions → 构建并推 ghcr.io/xjqxz2/deepapps:<tag>
+               → ssh 目标机执行 /srv/deepapps/deploy.sh <tag>
+               → 目标机自己 pull（.env 里 DEEPAPPS_IMAGE 指向 ghcr.1ms.run 镜像源）
 ```
+
+**不搬运镜像**（与 deepbbs 一致）：CI 只发一条 SSH 命令，镜像由目标机从 registry 拉。
+国内直连 ghcr.io 慢，所以 `.env` 里把 `DEEPAPPS_IMAGE` 配成镜像源；
+`SKIP_PULL=1 ./deploy.sh <tag>` 可用服务器本地镜像（手工构建时）。
 
 服务器目录：`/srv/deepapps`（compose + .env + deploy.sh + data/）、`/srv/dt-run`（事件 socket 共享目录）。
 
@@ -153,6 +157,9 @@ GitHub Actions → ghcr.io/xjqxz2/deepapps
 | secret | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan` 结果 |
 | var | `DEPLOY_ENABLED` | `true` 才允许 tag 自动部署 |
 | var | `DEPLOY_PATH` | `/srv/deepapps` |
+
+开关判断放在 **job 内部**而不是 job 级 `if`：job 级 `if` 在 environment 生效前求值，
+读不到 Environment 层级配置的变量。
 
 **关键取舍：容器用 `network_mode: host`。** 应用容器跑在宿主 daemon 上、位于 `dt-u<uid>` 网络，
 Docker 默认隔离不同 bridge，容器内的 deepapps 连不上应用容器 IP，健康检查必然失败。

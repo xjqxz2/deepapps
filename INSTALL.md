@@ -179,22 +179,94 @@ printf '%s\n' \
 
 ## 6. 自动发布（GitHub Actions）
 
-`.github/workflows/docker.yml` 三段：`test` → `image`（推 GHCR）→ `deploy`（SSH 直传镜像）。
+流水线：`test` → `image`（构建并推 GHCR）→ `deploy`（SSH 到目标机跑 `deploy.sh`）。
+镜像**不在 CI 里搬运**：目标机自己从 registry 拉（与 deepbbs 完全一致）。
 
-需要在仓库里配置：
+### 6.1 照着 deepbbs 填就行
 
-| 类型 | 名称 | 值 |
+deepbbs 已经在这台机器上配好了同一套 secrets，**值可以直接照抄**——
+同一台目标机、同一个部署用户、同一把密钥、同一份 known_hosts，只有路径不同。
+
+`Settings → Secrets and variables → Actions`
+
+**Secrets（5 项）**
+
+| 名称 | 填什么 | 与 deepbbs 的差异 |
 | --- | --- | --- |
-| secret | `DEPLOY_HOST` | 目标机地址 |
-| secret | `DEPLOY_USER` | 部署用户（建议 root 或 docker 组成员） |
-| secret | `DEPLOY_SSH_KEY` | 私钥（对应 `~/.ssh/authorized_keys`） |
-| secret | `DEPLOY_KNOWN_HOSTS` | `ssh-keyscan -p 22 <host>` 的输出 |
-| var | `DEPLOY_ENABLED` | `true` 才允许 tag 自动部署 |
-| var | `DEPLOY_PATH` | `/srv/deepapps` |
+| `DEPLOY_HOST` | `deeptalk.peon.top` | **相同** |
+| `DEPLOY_USER` | `root` | **相同** |
+| `DEPLOY_PORT` | `22` | **相同**（可留空，留空按 22） |
+| `DEPLOY_SSH_KEY` | deepbbs 用的那把私钥，整个文件内容 | **相同**（同一台机器同一用户） |
+| `DEPLOY_KNOWN_HOSTS` | deepbbs 用的那份 known_hosts | **相同** |
 
-发布：`git tag v1.0.0 && git push origin v1.0.0`。
+**Variables（2 项）**
 
----
+| 名称 | 值 | 与 deepbbs 的差异 |
+| --- | --- | --- |
+| `DEPLOY_ENABLED` | `true` | **相同** |
+| `DEPLOY_PATH` | `/srv/deepapps` | **不同**（deepbbs 是 `/srv/deepbbs`） |
+
+> 只有 `DEPLOY_PATH` 必须改。其余照抄，因为部署目标是同一台机器。
+
+### 6.2 如果找不到 deepbbs 那把密钥
+
+密钥值在 GitHub 里读不回来（secret 只写不读），两个办法：
+
+**A. 生成一把新的**（推荐，专用更安全）：
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/deepapps_ci_deploy -N '' -C 'deepapps-ci-deploy@github-actions'
+ssh-copy-id -i ~/.ssh/deepapps_ci_deploy.pub root@deeptalk.peon.top
+ssh-keyscan -p 22 -t ed25519,rsa deeptalk.peon.top > ~/.ssh/deepapps_ci_known_hosts
+
+# 自测：能登录 + 能看到 deploy.sh（CI 里就是这么连的）
+ssh -i ~/.ssh/deepapps_ci_deploy -o IdentitiesOnly=yes \
+    -o UserKnownHostsFile=$HOME/.ssh/deepapps_ci_known_hosts -o StrictHostKeyChecking=yes \
+    root@deeptalk.peon.top 'ls /srv/deepapps/deploy.sh'
+```
+
+然后 `DEPLOY_SSH_KEY` 填 `cat ~/.ssh/deepapps_ci_deploy` 的全部内容（含 BEGIN/END 两行），
+`DEPLOY_KNOWN_HOSTS` 填 `cat ~/.ssh/deepapps_ci_known_hosts` 的全部内容。
+
+**B. 用脚本一次配完**（需要 `gh auth login`）：
+
+```bash
+./scripts/setup-ci-secrets.sh
+```
+
+脚本会先验证密钥真能登录，再写入并回读确认。
+
+### 6.3 目标机侧：镜像源
+
+CI 不推镜像过来，所以目标机的 `.env` 要指向能拉到的 registry。
+国内直连 ghcr.io 很慢，用镜像源（deepbbs 也是这么配的）：
+
+```bash
+# /srv/deepapps/.env
+DEEPAPPS_IMAGE=ghcr.1ms.run/xjqxz2/deepapps
+DEEPAPPS_IMAGE_TAG=v1.1.1
+```
+
+`deploy.sh` 会用 `docker compose pull` 拉目标 tag；拉不到但有本地镜像时回退使用本地镜像。
+手工构建镜像时用 `SKIP_PULL=1 ./deploy.sh <tag>`。
+
+### 6.4 发布
+
+```bash
+git tag v1.1.2 && git push origin v1.1.2
+```
+
+`deploy` job 只在「打 `v*` tag」时进入，是否真部署由 `DEPLOY_ENABLED` 决定
+（开关在 job 内部判断，这样 Environment 层级配的变量也生效）。
+也可手动触发：`Actions → docker → Run workflow`。
+
+### 6.5 出问题先看这三处
+
+| 现象 | 原因 |
+| --- | --- |
+| `Permission denied (publickey)` | `DEPLOY_SSH_KEY` 粘成了公钥，或公钥没进目标机 `authorized_keys` |
+| `Host key verification failed` | `DEPLOY_KNOWN_HOSTS` 与目标机实际指纹不符（换机器/重装系统） |
+| `拉取镜像失败且本机没有 …` | 目标机拉不到该 tag：确认 `.env` 的 `DEEPAPPS_IMAGE` 是镜像源，且 tag 已推送成功 |
 
 ## 7. 回滚
 

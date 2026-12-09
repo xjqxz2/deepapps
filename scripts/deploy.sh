@@ -5,8 +5,8 @@
 #
 # 设计要点（与 deeptalk 的部署脚本保持同一套习惯）：
 #   1. 部署前备份 SQLite（db + wal + shm 必须一起备份，否则快照不一致）；
-#   2. 镜像已经在本机就跳过拉取（CI 会 docker save | ssh | docker load 直接送过来，
-#      再拉一次只会撞上国内镜像源缓存的旧 latest）；
+#   2. 默认从 registry 拉取镜像（可用 .env 里的 DEEPAPPS_IMAGE 指向国内镜像源），
+#      拉不到时回退到本机已有镜像；SKIP_PULL=1 可强制只用本地镜像；
 #   3. 健康检查失败自动回滚到上一个 tag；
 #   4. 只清理本项目仓库的旧镜像，且保留最近 KEEP_IMAGES 个。
 set -euo pipefail
@@ -55,12 +55,21 @@ if [ -f "$DATA_DIR/deepapps.db" ]; then
   find "$APP_DIR/backups" -name 'deepapps-*.tar.gz' -mtime +14 -delete 2>/dev/null || true
 fi
 
-# ---------- 2) 确保镜像存在 ----------
-if [ -n "$IMAGE_REPO" ] && docker image inspect "${IMAGE_REPO}:${TAG}" >/dev/null 2>&1; then
-  echo "镜像 ${IMAGE_REPO}:${TAG} 已在本机，跳过拉取"
+# ---------- 2) 拉取镜像 ----------
+# 与 deepbbs 一致：默认走 registry 拉取（.env 里可配国内镜像源 ghcr.1ms.run），
+# 拉不到时回退到本机已有镜像——CI 与手工部署都能用同一条路径。
+if [ "${SKIP_PULL:-0}" = "1" ]; then
+  echo "SKIP_PULL=1，跳过拉取（使用本机镜像 ${IMAGE_REPO}:${TAG}）"
 else
-  echo "拉取镜像 $TAG..."
-  DEEPAPPS_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" pull
+  echo "拉取镜像 ${IMAGE_REPO}:${TAG} ..."
+  if ! DEEPAPPS_IMAGE_TAG="$TAG" docker compose -f "$COMPOSE_FILE" pull; then
+    if docker image inspect "${IMAGE_REPO}:${TAG}" >/dev/null 2>&1; then
+      echo "拉取失败，但本机已有该 tag，继续使用本地镜像"
+    else
+      echo "拉取失败且本机没有 ${IMAGE_REPO}:${TAG}，终止部署" >&2
+      exit 1
+    fi
+  fi
 fi
 
 # ---------- 3) 启动 ----------

@@ -113,45 +113,44 @@ jobs:
   # 需要的配置：
   #   secrets: DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY / DEPLOY_KNOWN_HOSTS（可选 DEPLOY_PORT）
   #   vars:    DEPLOY_ENABLED=true、DEPLOY_PATH=/srv/deepapps（可选）
+  # 只有打 v* tag 才进这个 job；是否真的部署由 job 内部的 DEPLOY_ENABLED 判断。
+  #
+  # 为什么开关不写在 job 级 if：job 级 if 在 environment 生效**之前**求值，
+  # 读不到 Environment 里配置的变量。放在 job 内部就能同时兼容
+  # Repository 与 Environment 两种层级的 Variable / Secret（照 deepbbs 的做法）。
+  #
+  # 需要配置：
+  #   secrets: DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY / DEPLOY_KNOWN_HOSTS（可选 DEPLOY_PORT）
+  #   vars:    DEPLOY_ENABLED=true、DEPLOY_PATH=/srv/deepapps
   deploy:
     name: Deploy to server
     needs: image
-    if: |
-      (github.event_name == 'workflow_dispatch' && inputs.deploy) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.DEPLOY_ENABLED == 'true')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
     steps:
-      # 把镜像直接送到目标机：国内镜像源经常缓存 latest，拉下来还是旧版本。
-      - name: Ship image over SSH
+      - name: Check deploy switch
+        id: gate
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          IMAGE_NAME: ${{ env.IMAGE_NAME }}
-          IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('sha-{0}', github.sha) || github.ref_name }}
+          DEPLOY_ENABLED_VAR: ${{ vars.DEPLOY_ENABLED }}
+          DEPLOY_ENABLED_SECRET: ${{ secrets.DEPLOY_ENABLED }}
         run: |
           set -euo pipefail
-          if [ -z "${DEPLOY_SSH_KEY:-}" ]; then
-            echo "未配置 DEPLOY_SSH_KEY，跳过镜像推送"; exit 0
+          value="$(printf '%s' "${DEPLOY_ENABLED_VAR:-${DEPLOY_ENABLED_SECRET:-}}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          if [ "$value" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "DEPLOY_ENABLED=true，继续部署"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "DEPLOY_ENABLED=${value:-<empty>}（未启用自动部署，跳过 SSH）"
           fi
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deepapps_deploy
-          chmod 600 ~/.ssh/deepapps_deploy
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          ssh -p "$DEPLOY_PORT" -i ~/.ssh/deepapps_deploy -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "docker image prune -f >/dev/null 2>&1 || true"
-          docker save "$IMAGE_NAME:$IMAGE_TAG" | gzip -1 | \
-            ssh -p "$DEPLOY_PORT" -i ~/.ssh/deepapps_deploy -o IdentitiesOnly=yes \
-              -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "gunzip | docker load"
 
+      # 镜像不在 CI 里搬运：目标机自己从 registry 拉（.env 里配国内镜像源），
+      # 省掉 docker save | ssh | docker load 这一大段，也和 deepbbs 完全一致。
       - name: Deploy over SSH
+        if: steps.gate.outputs.enabled == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
@@ -159,16 +158,15 @@ jobs:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/srv/deepapps' }}
-          IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('sha-{0}', github.sha) || github.ref_name }}
+          IMAGE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ -z "${DEPLOY_SSH_KEY:-}" ]; then
-            echo "未配置 DEPLOY_SSH_KEY，跳过部署"; exit 0
-          fi
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deepapps_deploy
           chmod 600 ~/.ssh/deepapps_deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-          ssh -p "$DEPLOY_PORT" -i ~/.ssh/deepapps_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && ./deploy.sh '$IMAGE_TAG'"
+          ssh -p "$DEPLOY_PORT" -i ~/.ssh/deepapps_deploy \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && ./deploy.sh '$IMAGE_TAG'"
