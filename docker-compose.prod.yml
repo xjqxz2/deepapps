@@ -26,12 +26,12 @@ services:
       - ${HOST_DATA_DIR:-/srv/deepapps/data}:/app/data
       # 与 deeptalk 共享的事件 socket 目录（deeptalk 监听 /run/dt/internal.sock）
       - ${HOST_RUN_DIR:-/srv/dt-run}:/run/dt
-    env_file:
-      - .env
-    # 只保留时区：监听地址、数据目录、MCP 端口等一律在 configs/app-prod.yaml 里，
-    # 环境变量不再覆盖它们（否则改 yaml 会被悄悄盖掉，排查时非常难发现）。
+    # 不给 env_file：那会把 .env 里的所有变量（镜像 tag、宿主路径）一并塞进容器，
+    # 既污染应用环境，也容易让人误以为它们是配置项。
+    # 容器只拿到「密钥」这一个环境变量；其余配置全部来自 configs/app-prod.yaml。
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      DEEPAPPS_API_KEY: ${DEEPAPPS_API_KEY:?请在 .env 设置 DEEPAPPS_API_KEY}
     stop_grace_period: 30s
     logging:
       driver: json-file
