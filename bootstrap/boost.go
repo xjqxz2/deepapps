@@ -44,9 +44,8 @@ type Boost struct {
 	recon      *reconcile.Service // 对账
 	recycle    *recycle.Service   // 回收
 
-	httpSrv    *http.Server // 命令面 HTTP
-	mcpSrv     *http.Server // MCP HTTP 端点（供 deeptalk 调用）
-	gatewaySrv *http.Server // 内网路径网关（供 nginx 转发 /apps/<app_id>）
+	httpSrv *http.Server // 命令面 HTTP
+	mcpSrv  *http.Server // MCP HTTP 端点（供 deeptalk 调用）
 
 	// 后台任务的取消与等待。
 	bgCtx    context.Context
@@ -120,11 +119,6 @@ func (b *Boost) Run() error {
 		b.shutdown(context.Background())
 		return fmt.Errorf("启动 MCP: %w", err)
 	}
-	// 9) 路径网关：把 /apps/<app_id> 转到对应应用容器（nginx 的前置路由）。
-	if err := b.startGateway(); err != nil {
-		b.shutdown(context.Background())
-		return fmt.Errorf("启动网关: %w", err)
-	}
 	return nil
 }
 
@@ -144,8 +138,7 @@ func (b *Boost) Waiting() {
 
 // shutdown 逆序关闭：HTTP → 后台任务 → Docker → 数据库。
 func (b *Boost) shutdown(ctx context.Context) {
-	// 先停对外入口（网关、MCP），它们的请求最终会打到命令面。
-	b.stopGateway(ctx)
+	// 先停 MCP（它的请求最终会打到命令面）。
 	b.stopMCP(ctx)
 
 	// HTTP 先停，避免关闭过程中还有新请求进来动容器。

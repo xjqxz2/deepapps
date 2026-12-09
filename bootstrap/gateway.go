@@ -3,10 +3,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net"
 	"net/http"
-	"time"
 
 	"deepapps/internal/app"
 	"deepapps/internal/gateway"
@@ -34,49 +31,17 @@ func (r gatewayResolver) ResolveForGateway(ctx context.Context, appID string) (g
 	return gateway.Target{IP: target.IP, Port: target.Port, Status: target.Status}, nil
 }
 
-// startGateway 启动内网路径网关（供 nginx 转发 /apps/<app_id>）。
-func (b *Boost) startGateway() error {
+// newGatewayHandler 构造路径网关处理器。
+//
+// 它挂在主服务的 /apps/*path 上，不单独占端口：对外只有 nginx 一个入口，
+// 页面与 API 共用一个端口，少一处暴露面也少一处要配的东西。
+func (b *Boost) newGatewayHandler() http.Handler {
 	if !b.cfg.Gateway.Enabled {
 		b.logger.Info("路径网关已禁用（gateway.enabled=false）")
 		return nil
 	}
-
-	gw := gateway.New(gateway.Config{
+	return gateway.New(gateway.Config{
 		Resolver: gatewayResolver{apps: b.apps},
 		Logger:   b.logger,
 	})
-
-	ln, err := net.Listen("tcp", b.cfg.Gateway.Listen)
-	if err != nil {
-		return fmt.Errorf("监听网关 %s: %w", b.cfg.Gateway.Listen, err)
-	}
-
-	srv := &http.Server{
-		Handler: gw,
-		// 用户浏览器直连（经 nginx），读写都要给足：应用可能返回大文件或流式输出。
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
-	b.gatewaySrv = srv
-
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			b.logger.Error("路径网关退出", "err", err)
-		}
-	}()
-
-	b.logger.Info("路径网关已监听", "addr", b.cfg.Gateway.Listen, "prefix", "/apps/")
-	return nil
-}
-
-// stopGateway 关闭路径网关。
-func (b *Boost) stopGateway(ctx context.Context) {
-	if b.gatewaySrv == nil {
-		return
-	}
-	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := b.gatewaySrv.Shutdown(stopCtx); err != nil {
-		b.logger.Warn("网关关闭超时", "err", err)
-	}
 }

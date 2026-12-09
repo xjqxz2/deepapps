@@ -268,7 +268,8 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 ### 7.9 路径网关（`/apps/<app_id>`）
 
 - 公网形态：`https://deeptalk.peon.top/apps/<app_id>/...`。nginx 只做 TLS 与一条
-  `location /apps/`，转发到 **`127.0.0.1:9825`**（deepapps 内网网关）。
+  `location /apps/`，反代到 **deepapps 主服务 `127.0.0.1:9823`**——页面与 API 共用
+  同一个端口，由 deepapps 内部路由分发（API 走 `/v1/`，页面走 `/apps/`，互不冲突）。
 - **为什么必须由 deepapps 转发**：应用容器在每用户网络 `dt-u<uid>` 里、不发布宿主端口，
   IP 由 Docker 分配且重建就变；宿主 nginx 既不在那些网络里，也不可能跟上这种变化。
 - 路由：`/apps/<id>/<rest>` → `http://<容器IP>:<端口>/<rest>`，前缀剥掉，query 保留，
@@ -278,7 +279,7 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
   失败只缓存 1 秒，避免「修好了还要等」。
 - 错误：应用不存在 404 `app_not_found`；未运行 503 `app_not_running`；
   容器不可达 502 `upstream_unreachable`。
-- 边界：网关只听回环，**不碰 TLS/域名/限流**，那些仍在 nginx。
+- 边界：网关不占独立端口，**不碰 TLS/域名/限流**，那些仍在 nginx。
 
 ### 7.10 MCP 面（HTTP 端点 + stdio 调试）
 
@@ -337,6 +338,7 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 | 用 `/healthz` 判断 MCP 能否连上 | daemon 不可用时返回 503，启动日志天天误报「控制面不可达」 | 探活把 503 也算「HTTP 可达」 |
 | 路径托管的 `/apps/<id>` 不补斜杠 | 页面相对路径解析到 `/apps/` 下，CSS/JS 全部 404 | 在解析后端**之前**先 301 补斜杠 |
 | 网关每个资源请求都解析一次 | 一个页面几十次 DB 查询 + docker inspect，明显拖慢 | 解析结果缓存 10s，失败缓存 1s |
+| 给页面单独开一个端口 | 多一处暴露面、多一处要配的 nginx upstream | `/apps/` 挂在主服务同一端口，内部路由分发 |
 | 去掉 `DEEPAPPS_ENV` 或改配置后没注意 | `app-prod.yaml` 不加载，回退 app.yaml 的 `0.0.0.0:9823`，**把持有 docker.sock 的控制面暴露到网络** | `prepare/Validate` 在 prod 强制校验回环地址；compose 显式传 `DEEPAPPS_ENV` |
 | 镜像里用 `ENV` 写死配置 | 环境变量优先级最高，`app.yaml` 改了也不生效，还很难发现 | 镜像只留 `TZ`；配置一律进 `configs/app*.yaml` |
 

@@ -61,7 +61,7 @@ func (b *Boost) startHTTP() error {
 		b.logger,
 		b.version,
 	)
-	router := apis.NewRouter(handler, b.cfg.App.APIKey, b.logger)
+	router := apis.NewRouter(handler, b.cfg.App.APIKey, b.logger, b.newGatewayHandler())
 
 	ln, err := net.Listen("tcp", b.cfg.App.Addr)
 	if err != nil {

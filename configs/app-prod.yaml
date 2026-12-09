@@ -26,9 +26,7 @@ mcp:
   enabled: true
   listen: 127.0.0.1:9824
 
-# 内网路径网关：nginx 把 /apps/<app_id> 转到这里。
-# 应用容器在每用户网络里、不发布宿主端口，宿主 nginx 够不到它们，
-# 只有 deepapps 知道每个应用的容器 IP 与端口。
+# 用户应用页面：/apps/<app_id>/ 挂到主服务上（与 API 共用端口，由 nginx 反代进来）。
+# 关掉它就不会注册 /apps 路由，nginx 那条 location 会直接 404。
 gateway:
   enabled: true
-  listen: 127.0.0.1:9825
