@@ -21,22 +21,42 @@ deeptalk 是「AI 写代码」的地方，但写完代码之后怎么把它跑�
 
 ---
 
-## 1. 形态与启动
+## 1. 形态与传输
 
-```
-deepapps mcp        # stdio MCP server，由客户端拉起
-```
+MCP 只有 **deeptalk 一个调用方**，且两者都是常驻服务，所以主传输是 **streamable HTTP**：
+
+| 传输 | 地址 | 用途 |
+| --- | --- | --- |
+| **HTTP（主）** | `http://<deepapps>:9824/mcp` | deeptalk 作为 MCP 客户端直连；随主服务一起启动 |
+| stdio（调试用） | `deepapps mcp` | 本机手工排障、跑探针脚本 |
+
+HTTP 端点与命令面 **分开监听**（9823 / 9824）：命令面是普通 REST，MCP 是工具接口，
+两者独立开关与限流，MCP 的长连接也不会拖慢命令面。
+
+**鉴权与身份**（每个 HTTP 请求都要带）：
+
+| 请求头 | 必填 | 说明 |
+| --- | --- | --- |
+| `X-Deepapps-Key` | 是 | 与命令面同一个调用方密钥，常量时间比较 |
+| `X-Deepapps-Owner` | 是 | 归属用户；**会话级绑定**，不是工具参数 |
+
+同一个 owner 复用同一个 MCP Server 实例（会话状态挂在 Server 上）；
+不同 owner 相互隔离，模型无法通过工具参数越权。
+
+探活：`GET /mcp/healthz` → `{"status":"ok"}`（不参与 MCP 协议）。
+
+stdio 模式的环境变量：
 
 | 环境变量 | 必填 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `DEEPAPPS_BASE_URL` | 否 | `http://127.0.0.1:9823` | 控制面地址（可指向远端） |
 | `DEEPAPPS_API_KEY` | **是** | — | 调用方密钥，与命令面同一个 |
-| `DEEPAPPS_OWNER` | **是** | — | 绑定的用户 ID；所有工具操作都落在这个用户下 |
+| `DEEPAPPS_OWNER` | **是** | — | 绑定的用户 ID；所有工具操作都落在这个用户下（仅 stdio 模式需要，HTTP 模式从请求头取） |
 
 也支持 `deepapps mcp --owner 42` 覆盖 owner（本地调试用）。
 
-传输：**stdio**，newline-delimited JSON-RPC 2.0（MCP 标准）。
-协议版本按客户端协商（SDK `modelcontextprotocol/go-sdk v1.8.0`，与 deeptalk 同版本）。
+协议：MCP（SDK `modelcontextprotocol/go-sdk v1.8.0`，与 deeptalk 同版本），
+HTTP 传输遵循 MCP 的 streamable HTTP（POST + 可选 SSE）。
 
 ---
 
@@ -133,46 +153,51 @@ deepapps mcp        # stdio MCP server，由客户端拉起
 
 ---
 
-## 5. 客户端接入示例
+## 5. deeptalk 侧接入（Go）
 
-```json
-{
-  "mcpServers": {
-    "deepapps": {
-      "command": "docker",
-      "args": ["exec", "-i",
-               "-e", "DEEPAPPS_API_KEY=<key>",
-               "-e", "DEEPAPPS_OWNER=42",
-               "-e", "DEEPAPPS_BASE_URL=http://127.0.0.1:9823",
-               "deepapps", "/app/deepapps", "mcp"]
-    }
-  }
+deeptalk 用同一个 SDK 做客户端，把 key 与 owner 放在 transport 上——**不是**每个工具参数：
+
+```go
+// 每个用户一个 session：owner 决定这个会话能操作谁的应用。
+type headerTransport struct {
+    base  http.RoundTripper
+    key   string
+    owner string
 }
+
+func (t headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+    clone := r.Clone(r.Context())
+    clone.Header.Set("X-Deepapps-Key", t.key)
+    clone.Header.Set("X-Deepapps-Owner", t.owner)
+    return t.base.RoundTrip(clone)
+}
+
+client := mcp.NewClient(&mcp.Implementation{Name: "deeptalk", Version: "1.0.0"}, nil)
+session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+    Endpoint:   "http://host.docker.internal:9824/mcp",
+    HTTPClient: &http.Client{Transport: headerTransport{base: http.DefaultTransport, key: cfg.Key, owner: uid}},
+    DisableStandaloneSSE: true, // 只要请求-响应，不需要服务端推送
+}, nil)
+
+res, err := session.CallTool(ctx, &mcp.CallToolParams{
+    Name:      "app_deploy",
+    Arguments: map[string]any{"app_id": appID},
+})
 ```
 
-若 MCP 客户端与 deepapps 同机、且能访问 `127.0.0.1:9823`，也可以直接用二进制：
+deeptalk 的 compose 需要能解析 `host.docker.internal`：
 
-```json
-{
-  "mcpServers": {
-    "deepapps": {
-      "command": "/usr/local/bin/deepapps",
-      "args": ["mcp"],
-      "env": {
-        "DEEPAPPS_BASE_URL": "http://127.0.0.1:9823",
-        "DEEPAPPS_API_KEY": "<key>",
-        "DEEPAPPS_OWNER": "42"
-      }
-    }
-  }
-}
+```yaml
+extra_hosts:
+  - "host.docker.internal:host-gateway"
 ```
 
----
+> deepapps 用 `network_mode: host` 且只监听回环，所以容器里的 deeptalk 必须走
+> `host.docker.internal`，不能写 `127.0.0.1`（那是它自己的容器）。
 
 ## 6. 已知限制
 
-- 只实现 **stdio** 传输；HTTP/SSE 传输未实现（多客户端共享时需要）。
-- 一次工具调用只服务一个 owner；多用户场景要为每个用户起一个 MCP 进程。
+- 一个 MCP 会话绑定一个 owner；多用户场景由 deeptalk 为每个用户开一个会话（同一进程内即可）。
+- 服务端不主动推送（没有 server→client 通知），客户端可关掉独立 SSE 流。
 - `app_put_files` 只接受 UTF-8 文本内容；二进制产物（图片、字体）暂不支持，需走命令面的 tar 上传。
 - 环境变量里的密钥会出现在客户端配置文件中，注意该文件的权限。

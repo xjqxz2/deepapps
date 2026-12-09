@@ -45,6 +45,7 @@ type Boost struct {
 	recycle    *recycle.Service   // 回收
 
 	httpSrv *http.Server // 命令面 HTTP
+	mcpSrv  *http.Server // MCP HTTP 端点（供 deeptalk 调用）
 
 	// 后台任务的取消与等待。
 	bgCtx    context.Context
@@ -113,6 +114,11 @@ func (b *Boost) Run() error {
 		b.shutdown(context.Background())
 		return fmt.Errorf("启动 HTTP: %w", err)
 	}
+	// 8) MCP 端点：它通过 HTTP 回调命令面，必须放在命令面之后启动。
+	if err := b.startMCP(); err != nil {
+		b.shutdown(context.Background())
+		return fmt.Errorf("启动 MCP: %w", err)
+	}
 	return nil
 }
 
@@ -132,6 +138,9 @@ func (b *Boost) Waiting() {
 
 // shutdown 逆序关闭：HTTP → 后台任务 → Docker → 数据库。
 func (b *Boost) shutdown(ctx context.Context) {
+	// MCP 先停（它的请求最终会打到命令面），再停命令面。
+	b.stopMCP(ctx)
+
 	// HTTP 先停，避免关闭过程中还有新请求进来动容器。
 	if b.httpSrv != nil {
 		stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

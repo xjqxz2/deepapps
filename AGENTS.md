@@ -29,7 +29,7 @@ deepapps 负责构建镜像、跑容器、做健康检查、按 TTL/闲置回收
 
 - Go 1.26 / Gin v1.12 / GORM v1.31 / SQLite（纯 Go 驱动 `glebarez/sqlite`，`CGO_ENABLED=0`）
 - Docker Engine API：官方 SDK `github.com/docker/docker v28.5.2+incompatible`
-- MCP：官方 SDK `github.com/modelcontextprotocol/go-sdk v1.8.0`（与 deeptalk 同版本），stdio 传输
+- MCP：官方 SDK `github.com/modelcontextprotocol/go-sdk v1.8.0`（与 deeptalk 同版本），主传输 streamable HTTP
 - 日志 `log/slog`；配置 `yaml.v3` + `DEEPAPPS_*` 环境变量
 - ID：小写 ULID（`app_` / `bld_` / `evt_` 前缀）
 - 无前端
@@ -54,7 +54,7 @@ internal
   event            事件 outbox + unix socket 投递（重试/续投）
   recycle          TTL 与闲置回收（判定是纯函数）
   reconcile        与 Docker 实况对齐、收养容器
-  mcp              MCP server：把控制面能力暴露成 13 个工具（stdio）
+  mcp              MCP server：把控制面能力暴露成 13 个工具（HTTP 端点 + stdio 调试）
   model            ULID 与可注入时钟
   testutil         单测专用：临时库与测试配置
 pkg/tarload        安全解包（路径校验、体积限制）
@@ -93,7 +93,8 @@ DEEPAPPS_DATA_DIR=/tmp/deepapps-data \
 ./bin/deepapps
 ```
 
-MCP server（stdio，供 agent / 编辑器拉起）：
+MCP 端点随主服务启动（默认 `127.0.0.1:9824/mcp`，给 deeptalk 用）。
+本机排障可以用 stdio 模式：
 
 ```bash
 DEEPAPPS_BASE_URL=http://127.0.0.1:9823 \
@@ -128,6 +129,7 @@ make smoke                                                                    # 
 | `internal/mcp/source_test.go` | 文件列表 → tar：路径穿越、重复、体积上限、可执行位 |
 | `internal/mcp/client_test.go` | 鉴权头、{code,msg} 映射、上传 Content-Length、探活容忍 503 |
 | `internal/mcp/tools_test.go` | 内存传输跑真实协议：13 个工具、删除需 confirm、错误码透传、参数透传 |
+| `internal/mcp/http_test.go` | HTTP 传输（deeptalk 的真实连法）：鉴权、owner 绑定与隔离、探活 |
 
 ---
 
@@ -256,12 +258,19 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 
 启动时还会把遗留的 `building`/`starting` 收敛为 `failed`——否则应用会永远卡在中间态。
 
-### 7.9 MCP 面（`deepapps mcp`）
+### 7.9 MCP 面（HTTP 端点 + stdio 调试）
 
-- 形态：**stdio** MCP server，由客户端拉起；13 个工具，统一 `app_` 前缀。
+- **唯一调用方是 deeptalk**，两者都是常驻服务，所以主传输是 **streamable HTTP**：
+  `http://<deepapps>:9824/mcp`，随主服务启动（`mcp.listen`，默认 `127.0.0.1:9824`）。
+  `deepapps mcp` 的 stdio 模式保留给本机排障。
+- 与命令面分监听：命令面 :9823 是 REST，MCP :9824 是工具接口，独立开关与限流。
+- 每个请求带 `X-Deepapps-Key` + `X-Deepapps-Owner`；owner **会话级绑定**，
+  同一 owner 复用同一 Server 实例，不同 owner 隔离。
+- 13 个工具，统一 `app_` 前缀。
 - **通过 HTTP 调控制面**，不直接调 internal：白名单/限额/owner 隔离只在服务端实现一次，
   MCP 不能成为第二条绕过路径。
-- owner 来自 `DEEPAPPS_OWNER` 环境变量，工具参数里**没有** owner 字段；MCP **不暴露** `base_image`。
+- owner 来自 `X-Deepapps-Owner` 请求头（stdio 模式来自 `DEEPAPPS_OWNER`），
+  工具参数里**没有** owner 字段；MCP **不暴露** `base_image`。
 - `app_deploy` 默认等待结果（轮询 build_id + 回取详情），返回 `success/status/container`；
   失败用**正常结果**（`success=false` + `log_tail`）而不是协议错误——模型要靠这些信息向用户解释。
 - 删除必须 `confirm=true`，否则在 MCP 侧就拒绝且不发请求。

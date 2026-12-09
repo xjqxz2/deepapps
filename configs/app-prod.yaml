@@ -15,3 +15,9 @@ build:
   global_concurrency: 2
   per_owner_concurrency: 1
   timeout: 15m
+
+# MCP 端点：只给 deeptalk 用（内部服务间调用）。
+# 与命令面分开监听：命令面是普通 REST，MCP 是工具接口，两者独立开关与限流。
+mcp:
+  enabled: true
+  listen: 127.0.0.1:9824

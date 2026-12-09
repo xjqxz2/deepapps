@@ -60,39 +60,30 @@ curl -s -X POST localhost:9823/v1/apps \
 `build_failed`、`container_gone`、`image_gone`、`source_too_large`…）。完整契约见
 [SPEC_v1.0.0.md](SPEC_v1.0.0.md)。
 
-## MCP Server（给 agent 用）
+## MCP 端点（给 deeptalk 用）
 
-同一个二进制带一个 stdio MCP server，把控制面能力暴露成 13 个工具，agent / 编辑器可直接
-完成「建应用 → 传源码 → 部署 → 排障」：
+主服务同时提供 MCP 端点，**只给 deeptalk 作为 MCP 客户端调用**（内部接口）：
 
-```bash
-DEEPAPPS_BASE_URL=http://127.0.0.1:9823 \
-DEEPAPPS_API_KEY=<key> DEEPAPPS_OWNER=42 \
-./bin/deepapps mcp
+```
+http://<deepapps>:9824/mcp        # streamable HTTP，随主服务启动
+GET  /mcp/healthz                 # 探活
 ```
 
-工具：`app_list` / `app_get` / `app_create` / `app_put_files` / `app_deploy` /
+每个请求带两个头：
+
+| 头 | 说明 |
+| --- | --- |
+| `X-Deepapps-Key` | 与命令面同一个调用方密钥 |
+| `X-Deepapps-Owner` | 归属用户；会话级绑定，模型无法越权 |
+
+13 个工具：`app_list` / `app_get` / `app_create` / `app_put_files` / `app_deploy` /
 `app_build_status` / `app_start` / `app_stop` / `app_restart` / `app_rollback` /
 `app_logs` / `app_delete` / `app_reconcile`。
 
-客户端配置示例（跑在部署机上时）：
+deeptalk（容器内）用 `host.docker.internal:9824` 连，需要 `extra_hosts: ["host.docker.internal:host-gateway"]`。
+客户端代码见 [SPEC_v1.1.0.md](SPEC_v1.1.0.md) 第 5 节。
 
-```json
-{
-  "mcpServers": {
-    "deepapps": {
-      "command": "docker",
-      "args": ["exec", "-i",
-               "-e", "DEEPAPPS_API_KEY=<key>", "-e", "DEEPAPPS_OWNER=42",
-               "-e", "DEEPAPPS_BASE_URL=http://127.0.0.1:9823",
-               "deepapps", "/app/deepapps", "mcp"]
-    }
-  }
-}
-```
-
-边界：owner 由环境变量固定（工具参数里没有 owner）、MCP 不暴露 `base_image`、
-删除必须 `confirm=true`。完整契约见 [SPEC_v1.1.0.md](SPEC_v1.1.0.md)。
+本机排障也可以用 stdio：`DEEPAPPS_OWNER=42 ./bin/deepapps mcp`。
 
 ## 设计要点
 

@@ -32,6 +32,17 @@ type Config struct {
 	Reconcile ReconcileConfig `yaml:"reconcile"` // 对齐
 	Event     EventConfig     `yaml:"event"`     // 事件回调
 	Quota     QuotaConfig     `yaml:"quota"`     // 配额
+	MCP       MCPConfig       `yaml:"mcp"`       // MCP 端点（供 deeptalk 作为 MCP 客户端调用）
+}
+
+// MCPConfig 是 MCP HTTP 端点的配置。
+//
+// 这个端点**只给 deeptalk 用**（内部服务间调用），所以默认只监听回环，
+// 与命令面 :9823 分开：命令面是给 deeptalk 的后端代码用的普通 REST，
+// MCP 是给它的 agent 用的工具接口，两者生命周期与限流策略不同。
+type MCPConfig struct {
+	Enabled bool   `yaml:"enabled"` // 是否启用，默认 true
+	Listen  string `yaml:"listen"`  // 监听地址，默认 127.0.0.1:9824
 }
 
 // AppConfig 是进程级配置。
@@ -137,6 +148,10 @@ func Default() *Config {
 			Timezone: "Asia/Shanghai",
 			DataDir:  "data",
 			LogLevel: "info",
+		},
+		MCP: MCPConfig{
+			Enabled: true,
+			Listen:  "127.0.0.1:9824",
 		},
 		Database: DatabaseConfig{DSN: "deepapps.db"},
 		Docker: DockerConfig{
@@ -313,6 +328,9 @@ func applyEnv(cfg *Config) {
 	i64("DEEPAPPS_RUNTIME_MEMORY_MB_MAX", &cfg.Runtime.MemoryMBMax)
 	dur("DEEPAPPS_RUNTIME_HEALTH_TIMEOUT", &cfg.Runtime.HealthTimeout)
 	str("DEEPAPPS_RUNTIME_HEALTH_PATH", &cfg.Runtime.HealthPath)
+
+	boolean("DEEPAPPS_MCP_ENABLED", &cfg.MCP.Enabled)
+	str("DEEPAPPS_MCP_LISTEN", &cfg.MCP.Listen)
 
 	boolean("DEEPAPPS_RECYCLE_ENABLED", &cfg.Recycle.Enabled)
 	dur("DEEPAPPS_RECYCLE_IDLE", &cfg.Recycle.Idle)
