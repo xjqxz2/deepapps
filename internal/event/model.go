@@ -123,9 +123,15 @@ func dalAbandonBeforeLast(ctx context.Context, db *gorm.DB, appID string, giveUp
 	return tx.RowsAffected, tx.Error
 }
 
-// dalCountUndelivered 统计未投递数量（健康检查与排障用）。
-func dalCountUndelivered(ctx context.Context, db *gorm.DB) (int64, error) {
+// dalCountUndelivered 统计「还在重试」的未投递数量（健康检查用）。
+//
+// 必须排除已放弃的事件（attempts 超过重试上限）：它们永远不会再被投递，
+// 但 delivered_at 仍是 NULL。把它们算进积压会让 /healthz 长期显示非零，
+// 看起来像出了问题，实际只是排障用的历史记账。
+func dalCountUndelivered(ctx context.Context, db *gorm.DB, maxAttempts int) (int64, error) {
 	var n int64
-	err := db.WithContext(ctx).Model(&EventRow{}).Where("delivered_at IS NULL").Count(&n).Error
+	err := db.WithContext(ctx).Model(&EventRow{}).
+		Where("delivered_at IS NULL AND attempts <= ?", maxAttempts).
+		Count(&n).Error
 	return n, err
 }

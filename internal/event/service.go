@@ -150,9 +150,10 @@ func (s *Service) AbandonPendingExceptLast(ctx context.Context, appID string) (i
 	return dalAbandonBeforeLast(ctx, s.db, appID, giveUp)
 }
 
-// Undelivered 统计未投递事件数，用于 /healthz 与排障。
+// Undelivered 统计仍在重试中的事件数，用于 /healthz。
+// 已放弃的事件不计入——它们不会再投递，算进去只会制造假告警。
 func (s *Service) Undelivered(ctx context.Context) (int64, error) {
-	return dalCountUndelivered(ctx, s.db)
+	return dalCountUndelivered(ctx, s.db, len(s.cfg.Event.RetryDelays))
 }
 
 // isBusy 判断是否 SQLite 写锁冲突（SQLITE_BUSY）。
