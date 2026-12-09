@@ -25,3 +25,10 @@ build:
 mcp:
   enabled: true
   listen: 127.0.0.1:9824
+
+# 内网路径网关：nginx 把 /apps/<app_id> 转到这里。
+# 应用容器在每用户网络里、不发布宿主端口，宿主 nginx 够不到它们，
+# 只有 deepapps 知道每个应用的容器 IP 与端口。
+gateway:
+  enabled: true
+  listen: 127.0.0.1:9825

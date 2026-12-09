@@ -54,6 +54,7 @@ internal
   event            事件 outbox + unix socket 投递（重试/续投）
   recycle          TTL 与闲置回收（判定是纯函数）
   reconcile        与 Docker 实况对齐、收养容器
+  gateway          路径网关：/apps/<app_id> → 应用容器（nginx 的前置路由）
   mcp              MCP server：把控制面能力暴露成 13 个工具（HTTP 端点 + stdio 调试）
   model            ULID 与可注入时钟
   testutil         单测专用：临时库与测试配置
@@ -264,7 +265,22 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 
 启动时还会把遗留的 `building`/`starting` 收敛为 `failed`——否则应用会永远卡在中间态。
 
-### 7.9 MCP 面（HTTP 端点 + stdio 调试）
+### 7.9 路径网关（`/apps/<app_id>`）
+
+- 公网形态：`https://deeptalk.peon.top/apps/<app_id>/...`。nginx 只做 TLS 与一条
+  `location /apps/`，转发到 **`127.0.0.1:9825`**（deepapps 内网网关）。
+- **为什么必须由 deepapps 转发**：应用容器在每用户网络 `dt-u<uid>` 里、不发布宿主端口，
+  IP 由 Docker 分配且重建就变；宿主 nginx 既不在那些网络里，也不可能跟上这种变化。
+- 路由：`/apps/<id>/<rest>` → `http://<容器IP>:<端口>/<rest>`，前缀剥掉，query 保留，
+  `Host` 改写成容器地址，带 `X-Forwarded-Prefix`。
+- `/apps/<id>`（无斜杠）返回 301 补斜杠——否则页面相对路径会解析到 `/apps/` 下，资源全 404。
+- 解析结果缓存 10 秒（一个页面几十个资源请求，不能每次都查库 + inspect）；
+  失败只缓存 1 秒，避免「修好了还要等」。
+- 错误：应用不存在 404 `app_not_found`；未运行 503 `app_not_running`；
+  容器不可达 502 `upstream_unreachable`。
+- 边界：网关只听回环，**不碰 TLS/域名/限流**，那些仍在 nginx。
+
+### 7.10 MCP 面（HTTP 端点 + stdio 调试）
 
 - **唯一调用方是 deeptalk**，两者都是常驻服务，所以主传输是 **streamable HTTP**：
   `http://<deepapps>:9824/mcp`，随主服务启动（`mcp.listen`，默认 `127.0.0.1:9824`）。
@@ -319,6 +335,8 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 | MCP 往 stdout 打日志 | 客户端解析不了 JSON-RPC，表现为「连上了但没反应」 | stdio 模式下日志一律 stderr |
 | `map[string]any` 里塞 `json.RawMessage` | 输出变成 base64，模型看不懂 | 先 `json.Unmarshal` 成 `any` 再放进结果 |
 | 用 `/healthz` 判断 MCP 能否连上 | daemon 不可用时返回 503，启动日志天天误报「控制面不可达」 | 探活把 503 也算「HTTP 可达」 |
+| 路径托管的 `/apps/<id>` 不补斜杠 | 页面相对路径解析到 `/apps/` 下，CSS/JS 全部 404 | 在解析后端**之前**先 301 补斜杠 |
+| 网关每个资源请求都解析一次 | 一个页面几十次 DB 查询 + docker inspect，明显拖慢 | 解析结果缓存 10s，失败缓存 1s |
 | 去掉 `DEEPAPPS_ENV` 或改配置后没注意 | `app-prod.yaml` 不加载，回退 app.yaml 的 `0.0.0.0:9823`，**把持有 docker.sock 的控制面暴露到网络** | `prepare/Validate` 在 prod 强制校验回环地址；compose 显式传 `DEEPAPPS_ENV` |
 | 镜像里用 `ENV` 写死配置 | 环境变量优先级最高，`app.yaml` 改了也不生效，还很难发现 | 镜像只留 `TZ`；配置一律进 `configs/app*.yaml` |
 

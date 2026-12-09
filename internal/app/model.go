@@ -23,6 +23,8 @@ var (
 	// ErrNotFound 表示应用不存在或不属于该 owner。
 	// 越权一律按「不存在」处理，避免泄漏 app 是否真实存在。
 	ErrNotFound = errors.New("app not found")
+	// ErrNotRunning 表示应用存在但当前没有运行实例（未启动 / 已停止 / 已回收）。
+	ErrNotRunning = errors.New("app not running")
 	// ErrInvalidState 表示当前状态不允许该操作。
 	ErrInvalidState = errors.New("app state conflict")
 	// ErrConflict 表示唯一约束冲突（slug 或同 owner 下的 name）。

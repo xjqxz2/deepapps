@@ -34,6 +34,16 @@ type Config struct {
 	Event     EventConfig     `yaml:"event"`     // 事件回调
 	Quota     QuotaConfig     `yaml:"quota"`     // 配额
 	MCP       MCPConfig       `yaml:"mcp"`       // MCP 端点（供 deeptalk 作为 MCP 客户端调用）
+	Gateway   GatewayConfig   `yaml:"gateway"`   // 内网路径网关（供 nginx 转发 /apps/<app_id>）
+}
+
+// GatewayConfig 是内网路径网关的配置。
+//
+// 应用容器在每用户网络里、不发布宿主端口，宿主 nginx 够不到它们；
+// 由 deepapps 提供 /apps/<app_id> 的路由，nginx 只做 TLS 与一条 location。
+type GatewayConfig struct {
+	Enabled bool   `yaml:"enabled"` // 是否启用，默认 true
+	Listen  string `yaml:"listen"`  // 监听地址，默认 127.0.0.1:9825
 }
 
 // MCPConfig 是 MCP HTTP 端点的配置。
@@ -153,6 +163,10 @@ func Default() *Config {
 		MCP: MCPConfig{
 			Enabled: true,
 			Listen:  "127.0.0.1:9824",
+		},
+		Gateway: GatewayConfig{
+			Enabled: true,
+			Listen:  "127.0.0.1:9825",
 		},
 		Database: DatabaseConfig{DSN: "deepapps.db"},
 		Docker: DockerConfig{
@@ -348,6 +362,8 @@ func applyEnv(cfg *Config) {
 
 	boolean("DEEPAPPS_MCP_ENABLED", &cfg.MCP.Enabled)
 	str("DEEPAPPS_MCP_LISTEN", &cfg.MCP.Listen)
+	boolean("DEEPAPPS_GATEWAY_ENABLED", &cfg.Gateway.Enabled)
+	str("DEEPAPPS_GATEWAY_LISTEN", &cfg.Gateway.Listen)
 
 	boolean("DEEPAPPS_RECYCLE_ENABLED", &cfg.Recycle.Enabled)
 	dur("DEEPAPPS_RECYCLE_IDLE", &cfg.Recycle.Idle)
@@ -406,6 +422,9 @@ func (c *Config) Validate() error {
 		}
 		if c.MCP.Enabled && !isLoopbackAddr(c.MCP.Listen) {
 			return fmt.Errorf("app.env=prod 时 mcp.listen 必须是回环地址（当前 %q）", c.MCP.Listen)
+		}
+		if c.Gateway.Enabled && !isLoopbackAddr(c.Gateway.Listen) {
+			return fmt.Errorf("app.env=prod 时 gateway.listen 必须是回环地址（当前 %q）", c.Gateway.Listen)
 		}
 	}
 	if _, err := time.LoadLocation(c.timezone()); err != nil {
