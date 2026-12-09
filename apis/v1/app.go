@@ -52,8 +52,9 @@ func (h *Handler) List(c *gin.Context) {
 		bindErr(c)
 		return
 	}
-	// owner 既在查询参数又在请求头，必须一致：否则等于允许跨用户列举。
-	if req.Owner != owner {
+	// owner 传了就必须与请求头一致：否则等于允许跨用户列举。
+	// 不传是正常用法（owner 由请求头决定），传了还传错才是问题。
+	if req.Owner != 0 && req.Owner != owner {
 		responses.Fail(c, responses.CodeInvalidArgument, "owner 参数与 X-Deepapps-Owner 不一致")
 		return
 	}

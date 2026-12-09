@@ -27,7 +27,7 @@ func (r *CreateAppRequest) Bind(c *gin.Context) error {
 
 // ListAppsRequest 是 GET /v1/apps 的查询参数。
 type ListAppsRequest struct {
-	Owner  uint64 `form:"owner" binding:"required"`                // 必填；必须与 X-Deepapps-Owner 一致
+	Owner  uint64 `form:"owner"`                                   // 可选；传了就必须与 X-Deepapps-Owner 一致（防跨用户列举）
 	Status string `form:"status"`                                  // 逗号分隔的状态过滤
 	Limit  int    `form:"limit" binding:"omitempty,min=1,max=200"` // 每页条数，默认 50
 	Offset int    `form:"offset" binding:"omitempty,min=0"`        // 偏移
