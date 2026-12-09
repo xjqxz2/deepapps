@@ -1,7 +1,11 @@
 # 生产覆盖配置：只写与默认不同的项，其余沿用 app.yaml。
-# 注意：api_key / data_dir 由容器环境变量提供，不写在这里。
+# 约定与 deeptalk 一致：**配置写在这里**（随镜像发布），
+# 容器环境变量只用于两件事——密钥，以及宿主侧路径（由 compose 的 volume 决定）。
+# 唯一例外是 api_key：密钥不进仓库，生产由 DEEPAPPS_API_KEY 环境变量提供。
 app:
   env: prod
+  # 容器内固定是 /app/data（宿主目录由 compose 的 volume 挂到这里）。
+  data_dir: /app/data
   # 生产只监听回环：deeptalk 通过宿主机（host-gateway）访问，
   # 公网无法直接连到控制面，减少一处攻击面。
   addr: 127.0.0.1:9823

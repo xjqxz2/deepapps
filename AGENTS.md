@@ -149,6 +149,12 @@ GitHub Actions → 构建并推 ghcr.io/xjqxz2/deepapps:<tag>
 
 服务器目录：`/srv/deepapps`（compose + .env + deploy.sh + data/）、`/srv/dt-run`（事件 socket 共享目录）。
 
+**配置在哪**（与 deeptalk 一致）：应用配置全部在 `configs/app.yaml` + `configs/app-prod.yaml`，
+随镜像发布。`.env` 只放三样：镜像坐标、密钥（`DEEPAPPS_API_KEY`）、宿主侧路径
+（`HOST_DATA_DIR` / `HOST_RUN_DIR` / `DOCKER_GID`）。
+不要把配置项写进 `.env`——环境变量优先级最高，会悄悄盖掉 yaml（宿主路径还会被
+`env_file` 注入容器，把 `/app/data` 覆盖成宿主路径）。
+
 必须的 GitHub 配置：
 
 | 类型 | 名称 | 值 |

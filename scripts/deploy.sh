@@ -29,7 +29,10 @@ ENV_FILE=".env"
 # 从 .env 读配置（不 source：.env 里可能有空格或特殊字符）
 env_get() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
-DATA_DIR="${DEEPAPPS_DATA_DIR:-$(env_get DEEPAPPS_DATA_DIR)}"
+# 宿主侧数据目录：只用于备份，与容器内的 app.data_dir 是两回事
+# （容器内固定 /app/data，由 app-prod.yaml 指定）。
+DATA_DIR="${HOST_DATA_DIR:-$(env_get HOST_DATA_DIR)}"
+DATA_DIR="${DATA_DIR:-$(env_get DEEPAPPS_DATA_DIR)}" # 兼容旧 .env
 DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
 PORT="${DEEPAPPS_PORT:-$(env_get DEEPAPPS_PORT)}"
 PORT="${PORT:-9823}"

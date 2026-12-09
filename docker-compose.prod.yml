@@ -23,16 +23,15 @@ services:
       # 唯一持有 docker.sock 的进程
       - /var/run/docker.sock:/var/run/docker.sock
       # 数据目录：源码、构建日志、SQLite
-      - ${DEEPAPPS_DATA_DIR:-/srv/deepapps/data}:/app/data
+      - ${HOST_DATA_DIR:-/srv/deepapps/data}:/app/data
       # 与 deeptalk 共享的事件 socket 目录（deeptalk 监听 /run/dt/internal.sock）
-      - ${DEEPAPPS_RUN_DIR:-/srv/dt-run}:/run/dt
+      - ${HOST_RUN_DIR:-/srv/dt-run}:/run/dt
     env_file:
       - .env
+    # 只保留时区：监听地址、数据目录、MCP 端口等一律在 configs/app-prod.yaml 里，
+    # 环境变量不再覆盖它们（否则改 yaml 会被悄悄盖掉，排查时非常难发现）。
     environment:
       TZ: ${TZ:-Asia/Shanghai}
-      DEEPAPPS_CONFIG_DIR: /app/configs
-      DEEPAPPS_DATA_DIR: /app/data
-      DEEPAPPS_ADDR: ${DEEPAPPS_ADDR:-127.0.0.1:9823}
     stop_grace_period: 30s
     logging:
       driver: json-file

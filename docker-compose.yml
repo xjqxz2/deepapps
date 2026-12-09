@@ -16,11 +16,10 @@ services:
       - "${DOCKER_GID:-996}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ${DEEPAPPS_DATA_DIR:-./data}:/app/data
-      - ${DEEPAPPS_RUN_DIR:-./.run}:/run/dt
+      - ${HOST_DATA_DIR:-./data}:/app/data
+      - ${HOST_RUN_DIR:-./.run}:/run/dt
+    # 只传密钥与时区：监听地址/数据目录/MCP 端口都在 configs/app*.yaml 里。
     environment:
       TZ: Asia/Shanghai
       DEEPAPPS_API_KEY: ${DEEPAPPS_API_KEY:?请设置 DEEPAPPS_API_KEY}
-      DEEPAPPS_ADDR: ${DEEPAPPS_ADDR:-127.0.0.1:9823}
-      DEEPAPPS_DATA_DIR: /app/data
     stop_grace_period: 30s

@@ -63,6 +63,32 @@ chmod 600 .env
 
 ---
 
+## 3.5 配置在哪里（重要）
+
+与 deeptalk 一致：**配置写在 `configs/app.yaml` 与 `configs/app-prod.yaml`，随镜像发布**。
+容器环境变量只承担三类职责：
+
+| 类别 | 放在哪 | 例子 |
+| --- | --- | --- |
+| 应用配置 | `configs/app*.yaml` | 监听地址、数据目录、MCP 端口、并发、配额 |
+| 密钥 | `.env` | `DEEPAPPS_API_KEY` |
+| 宿主侧路径 | `.env` | `HOST_DATA_DIR`、`HOST_RUN_DIR`、`DOCKER_GID` |
+
+**不要把配置项塞进 `.env`**：环境变量优先级高于 yaml，写进去会悄悄盖掉配置文件——
+改 yaml 不生效、改环境变量才生效，这种问题排查起来极其费劲（而且宿主路径还会被
+注入容器，把容器内的 `/app/data` 覆盖成宿主路径）。
+
+加载顺序（`internal/config.Load`）：
+
+```
+内置默认 → configs/app.yaml → configs/app-{env}.yaml → 环境变量
+```
+
+`DEEPAPPS_ENV=prod` 决定加载 `app-prod.yaml`；容器内工作目录是 `/app`，
+所以 `configs/` 与 `/app/configs` 都能找到，不需要额外设置配置目录。
+
+改配置要重新发布（配置在镜像里）：`git tag vX && git push origin vX`。
+
 ## 4. 首次部署
 
 镜像来自 `ghcr.io/xjqxz2/deepapps`。若目标机暂时拉不到 GHCR，
