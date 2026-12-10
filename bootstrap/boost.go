@@ -44,8 +44,9 @@ type Boost struct {
 	recon      *reconcile.Service // 对账
 	recycle    *recycle.Service   // 回收
 
-	httpSrv *http.Server // 命令面 HTTP
-	mcpSrv  *http.Server // MCP HTTP 端点（供 deeptalk 调用）
+	// 监听地址可配多个（逗号分隔）：本机进程走回环，容器走 docker 网桥。
+	httpSrvs []*http.Server // 命令面 HTTP
+	mcpSrvs  []*http.Server // MCP HTTP 端点（供 deeptalk 调用）
 
 	// 后台任务的取消与等待。
 	bgCtx    context.Context
@@ -142,9 +143,9 @@ func (b *Boost) shutdown(ctx context.Context) {
 	b.stopMCP(ctx)
 
 	// HTTP 先停，避免关闭过程中还有新请求进来动容器。
-	if b.httpSrv != nil {
+	for _, srv := range b.httpSrvs {
 		stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := b.httpSrv.Shutdown(stopCtx); err != nil {
+		if err := srv.Shutdown(stopCtx); err != nil {
 			b.logger.Warn("HTTP 关闭超时", "err", err)
 		}
 		cancel()

@@ -231,6 +231,47 @@ func Default() *Config {
 	}
 }
 
+// SplitAddrs 把「逗号分隔的监听地址」拆成列表。
+//
+// 为什么要支持多个：宿主机上既有本机进程（探活、脚本走 127.0.0.1），
+// 又有容器要调（走 docker 网桥地址）。绑两个地址比让调用方猜地址简单得多。
+func SplitAddrs(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if addr := strings.TrimSpace(part); addr != "" {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
+// isSafeBindAddr 判断地址是否「只绑回环或私有网段」。
+//
+// 用于 prod：私有网段是为了让同宿主的容器（deeptalk）能直接调用，
+// 又不会暴露到公网。0.0.0.0 / :: 这种「所有网卡」一律拒绝。
+func isSafeBindAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		return false // 全网卡
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	return ip.IsPrivate() // 10/8、172.16/12、192.168/16、fc00::/7
+}
+
 // isLoopbackAddr 判断监听地址是否只绑回环。
 //
 // 空 host（如 ":9823"）按「所有网卡」处理，算不安全。
@@ -411,14 +452,22 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("app.addr 不能为空")
 	}
 	if c.App.Env == "prod" {
-		// 这个进程持有 docker.sock：控制面一旦监听非回环地址，等于把容器管理权限
-		// 交给了整个网络。生产环境强制回环，配错直接拒绝启动——
-		// 静默回退到 0.0.0.0 是真实发生过的事故。
-		if !isLoopbackAddr(c.App.Addr) {
-			return fmt.Errorf("app.env=prod 时 app.addr 必须是回环地址（当前 %q）：控制面持有 docker.sock，不允许对外监听", c.App.Addr)
+		// 这个进程持有 docker.sock：监听地址一旦放开到公网，等于把容器管理权限
+		// 交给整个互联网。所以生产只允许两类地址：
+		//   1. 回环（本机进程调用）；
+		//   2. RFC1918 私有网段（容器内调用，例如 deeptalk 通过 docker 网桥访问）。
+		// 拒绝 0.0.0.0 / :: 与公网地址——静默回退到 0.0.0.0 是真实发生过的事故。
+		for _, addr := range SplitAddrs(c.App.Addr) {
+			if !isSafeBindAddr(addr) {
+				return fmt.Errorf("app.env=prod 时 app.addr 每项都必须是回环或私有网段地址（%q 不合法）：控制面持有 docker.sock，不允许监听全网卡或公网地址", addr)
+			}
 		}
-		if c.MCP.Enabled && !isLoopbackAddr(c.MCP.Listen) {
-			return fmt.Errorf("app.env=prod 时 mcp.listen 必须是回环地址（当前 %q）", c.MCP.Listen)
+		if c.MCP.Enabled {
+			for _, addr := range SplitAddrs(c.MCP.Listen) {
+				if !isSafeBindAddr(addr) {
+					return fmt.Errorf("app.env=prod 时 mcp.listen 每项都必须是回环或私有网段地址（%q 不合法）", addr)
+				}
+			}
 		}
 	}
 	if _, err := time.LoadLocation(c.timezone()); err != nil {

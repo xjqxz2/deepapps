@@ -63,27 +63,30 @@ func (b *Boost) startHTTP() error {
 	)
 	router := apis.NewRouter(handler, b.cfg.App.APIKey, b.logger, b.newGatewayHandler())
 
-	ln, err := net.Listen("tcp", b.cfg.App.Addr)
-	if err != nil {
-		return fmt.Errorf("监听 %s: %w", b.cfg.App.Addr, err)
-	}
-
-	srv := &http.Server{
-		Handler: router,
-		// 只读接口没有长连接需求，读超时给小一点可以挡慢速攻击。
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       120 * time.Second, // 源码上传 40MB 需要时间
-		WriteTimeout:      180 * time.Second, // reconcile 可能跑很久
-		IdleTimeout:       60 * time.Second,
-	}
-	b.httpSrv = srv
-
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			b.logger.Error("HTTP 服务退出", "err", err)
+	// 支持多个监听地址（逗号分隔）：本机进程走 127.0.0.1，容器走 docker 网桥地址。
+	for _, addr := range config.SplitAddrs(b.cfg.App.Addr) {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("监听 %s: %w", addr, err)
 		}
-	}()
 
-	b.logger.Info("命令面已监听", "addr", b.cfg.App.Addr)
+		srv := &http.Server{
+			Handler: router,
+			// 只读接口没有长连接需求，读超时给小一点可以挡慢速攻击。
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       120 * time.Second, // 源码上传 40MB 需要时间
+			WriteTimeout:      180 * time.Second, // reconcile 可能跑很久
+			IdleTimeout:       60 * time.Second,
+		}
+		b.httpSrvs = append(b.httpSrvs, srv)
+
+		go func(srv *http.Server, ln net.Listener) {
+			if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+				b.logger.Error("HTTP 服务退出", "err", err)
+			}
+		}(srv, ln)
+
+		b.logger.Info("命令面已监听", "addr", addr)
+	}
 	return nil
 }

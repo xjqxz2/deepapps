@@ -19,6 +19,8 @@ func TestProdRequiresLoopbackAddr(t *testing.T) {
 		{"prod 空 host", "prod", ":9823", "127.0.0.1:9824", false},
 		{"prod IPv6 回环", "prod", "[::1]:9823", "[::1]:9824", true},
 		{"prod MCP 对外", "prod", "127.0.0.1:9823", "0.0.0.0:9824", false},
+		{"prod 私有网段（容器互调）", "prod", "172.17.0.1:9823", "172.17.0.1:9824", true},
+		{"prod 公网地址", "prod", "8.8.8.8:9823", "172.17.0.1:9824", false},
 		{"dev 允许对外", "dev", "0.0.0.0:9823", "0.0.0.0:9824", true},
 	}
 	for _, tc := range cases {
@@ -38,6 +40,23 @@ func TestProdRequiresLoopbackAddr(t *testing.T) {
 				t.Fatal("应被拒绝，实际通过")
 			}
 		})
+	}
+}
+
+// TestIsSafeBindAddr 直接覆盖「可绑定地址」判定。
+func TestIsSafeBindAddr(t *testing.T) {
+	safe := []string{"127.0.0.1:9823", "[::1]:9824", "localhost:9823", "172.17.0.1:9823", "10.0.0.5:9823", "192.168.1.2:9823"}
+	unsafe := []string{"0.0.0.0:9823", ":9823", "[::]:9823", "8.8.8.8:9823", "", "127.0.0.1"}
+
+	for _, addr := range safe {
+		if !isSafeBindAddr(addr) {
+			t.Fatalf("%q 应判为可绑定", addr)
+		}
+	}
+	for _, addr := range unsafe {
+		if isSafeBindAddr(addr) {
+			t.Fatalf("%q 不应判为可绑定", addr)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"deepapps/internal/config"
 	"deepapps/internal/mcp"
 )
 
@@ -30,39 +31,40 @@ func (b *Boost) startMCP() error {
 		Logger:  b.logger,
 	})
 
-	ln, err := net.Listen("tcp", b.cfg.MCP.Listen)
-	if err != nil {
-		return fmt.Errorf("监听 MCP %s: %w", b.cfg.MCP.Listen, err)
-	}
-
-	srv := &http.Server{
-		Handler: handler,
-		// MCP 的 streamable HTTP 有长连接（SSE），读超时不能设太小；
-		// 写超时不设：SSE 连接会一直挂着。
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
-	b.mcpSrv = srv
-
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			b.logger.Error("MCP 服务退出", "err", err)
+	for _, addr := range config.SplitAddrs(b.cfg.MCP.Listen) {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("监听 MCP %s: %w", addr, err)
 		}
-	}()
 
-	b.logger.Info("MCP 端点已监听", "addr", b.cfg.MCP.Listen, "path", "/mcp")
+		srv := &http.Server{
+			Handler: handler,
+			// MCP 的 streamable HTTP 有长连接（SSE），读超时不能设太小；
+			// 写超时不设：SSE 连接会一直挂着。
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
+		b.mcpSrvs = append(b.mcpSrvs, srv)
+
+		go func(srv *http.Server, ln net.Listener) {
+			if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+				b.logger.Error("MCP 服务退出", "err", err)
+			}
+		}(srv, ln)
+
+		b.logger.Info("MCP 端点已监听", "addr", addr, "path", "/mcp")
+	}
 	return nil
 }
 
 // stopMCP 关闭 MCP 端点。
 func (b *Boost) stopMCP(ctx context.Context) {
-	if b.mcpSrv == nil {
-		return
-	}
-	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := b.mcpSrv.Shutdown(stopCtx); err != nil {
-		b.logger.Warn("MCP 关闭超时", "err", err)
+	for _, srv := range b.mcpSrvs {
+		stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := srv.Shutdown(stopCtx); err != nil {
+			b.logger.Warn("MCP 关闭超时", "err", err)
+		}
+		cancel()
 	}
 }
 

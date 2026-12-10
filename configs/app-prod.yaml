@@ -6,9 +6,11 @@ app:
   env: prod
   # 容器内固定是 /app/data（宿主目录由 compose 的 volume 挂到这里）。
   data_dir: /app/data
-  # 生产只监听回环：deeptalk 通过宿主机（host-gateway）访问，
-  # 公网无法直接连到控制面，减少一处攻击面。
-  addr: 127.0.0.1:9823
+  # 两个监听地址（逗号分隔）：
+  #   127.0.0.1  —— 本机进程、健康检查、部署脚本
+  #   172.17.0.1 —— docker0 网关，deeptalk 容器通过 host.docker.internal 直连
+  # 都是私有地址，公网到不了；不依赖任何端口转发进程。
+  addr: 127.0.0.1:9823,172.17.0.1:9823
   log_level: info
 
 docker:
@@ -24,7 +26,8 @@ build:
 # 与命令面分开监听：命令面是普通 REST，MCP 是工具接口，两者独立开关与限流。
 mcp:
   enabled: true
-  listen: 127.0.0.1:9824
+  # 同样双绑：deeptalk 用 host.docker.internal:9824 直连，不需要 socat。
+  listen: 127.0.0.1:9824,172.17.0.1:9824
 
 # 用户应用页面：/apps/<app_id>/ 挂到主服务上（与 API 共用端口，由 nginx 反代进来）。
 # 关掉它就不会注册 /apps 路由，nginx 那条 location 会直接 404。
