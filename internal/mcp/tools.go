@@ -374,8 +374,10 @@ func (s *Server) waitDeploy(ctx context.Context, appID string, deployRaw json.Ra
 			if err := json.Unmarshal(raw, &b); err == nil {
 				switch b.Status {
 				case "built", "running":
-					// 镜像已就绪：再取一次应用详情，确认容器真的跑起来了。
-					return s.deploySucceeded(ctx, appID, deploy.BuildID, raw)
+					// 构建完成 ≠ 部署完成：镜像建好后还有起容器 + 健康检查，
+					// Python/Node 首次拉基础镜像时这段时间能到十几秒。
+					// 只等 build 状态会提前返回 status=building，让模型误判失败。
+					return s.awaitAppSettled(ctx, appID, raw, deadline)
 				case "failed":
 					return jsonResult(map[string]any{
 						"success": false,
@@ -405,17 +407,86 @@ func (s *Server) waitDeploy(ctx context.Context, appID string, deployRaw json.Ra
 	}
 }
 
+// awaitAppSettled 等到应用进入终态（running / failed / stopped / recycled）。
+//
+// 轮询的是应用详情而不是构建记录：构建 built 之后，DeployBuilt 还要
+// 建容器、start、等健康检查，这段时间应用状态是 building/starting。
+func (s *Server) awaitAppSettled(ctx context.Context, appID string, buildRaw json.RawMessage, deadline time.Time) (*mcpsdk.CallToolResult, any, error) {
+	var last json.RawMessage
+	for {
+		if ctx.Err() != nil {
+			return errResult(ctx.Err()), nil, nil
+		}
+
+		detail, err := s.client.GetApp(ctx, appID)
+		if err == nil {
+			last = detail
+			var d struct {
+				App struct {
+					Status    string `json:"status"`
+					LastError string `json:"last_error"`
+				} `json:"app"`
+				Container *struct {
+					State string `json:"state"`
+				} `json:"container"`
+			}
+			if json.Unmarshal(detail, &d) == nil {
+				switch d.App.Status {
+				case "running":
+					if d.Container != nil && d.Container.State == "running" {
+						return s.deploySucceeded(ctx, appID, detail, buildRaw)
+					}
+					// 状态 running 但容器还没就绪：继续等一小会儿。
+				case "failed", "stopped", "recycled":
+					return jsonResult(map[string]any{
+						"success":    false,
+						"status":     d.App.Status,
+						"last_error": d.App.LastError,
+						"build":      decodeRaw(buildRaw),
+						"hint": "镜像构建成功，但应用没跑起来。把 last_error 原样转述给用户，" +
+							"再用 app_logs 看容器输出；不要自己编原因。",
+					}), nil, nil
+				}
+			}
+		} else {
+			s.logger.Warn("查询应用状态失败，稍后重试", "app_id", appID, "err", err)
+		}
+
+		if time.Now().After(deadline) {
+			return jsonResult(map[string]any{
+				"success": false,
+				"status":  "timeout",
+				"app":     decodeRaw(last),
+				"build":   decodeRaw(buildRaw),
+				"hint":    "等待超时（应用仍在启动或健康检查未通过）。用 app_get / app_logs 继续排查。",
+			}), nil, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return errResult(ctx.Err()), nil, nil
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // deploySucceeded 组装「部署成功」的汇总结果。
-func (s *Server) deploySucceeded(ctx context.Context, appID, buildID string, buildRaw json.RawMessage) (*mcpsdk.CallToolResult, any, error) {
-	detailRaw, err := s.client.GetApp(ctx, appID)
-	if err != nil {
-		// 构建成功但详情查不到：仍然算「构建成功」，把不确定性说清楚。
-		return jsonResult(map[string]any{
-			"success": true,
-			"status":  "built",
-			"build":   decodeRaw(buildRaw),
-			"hint":    "镜像构建成功，但读取应用详情失败，请用 app_get 再确认一次",
-		}), nil, nil
+//
+// preloaded 是调用方已经取到的应用详情（避免重复请求）；为空时自己取一次。
+func (s *Server) deploySucceeded(ctx context.Context, appID string, preloaded, buildRaw json.RawMessage) (*mcpsdk.CallToolResult, any, error) {
+	detailRaw := preloaded
+	if len(detailRaw) == 0 {
+		fetched, err := s.client.GetApp(ctx, appID)
+		if err != nil {
+			// 构建成功但详情查不到：仍然算「构建成功」，把不确定性说清楚。
+			return jsonResult(map[string]any{
+				"success": true,
+				"status":  "built",
+				"build":   decodeRaw(buildRaw),
+				"hint":    "镜像构建成功，但读取应用详情失败，请用 app_get 再确认一次",
+			}), nil, nil
+		}
+		detailRaw = fetched
 	}
 
 	var detail struct {
@@ -447,7 +518,8 @@ func (s *Server) deploySucceeded(ctx context.Context, appID, buildID string, bui
 		"stats":     decodeRaw(detail.Stats),
 	}
 	if running {
-		result["hint"] = "部署成功，应用已在运行。把 container.ip + container.port 告诉用户（公网地址由 deeptalk 反代）。"
+		result["hint"] = "部署成功，应用已在运行。把 container.ip + container.port 或公开路径告诉用户。" +
+			"应用暴露的接口可以继续用 app_request 调用。"
 	} else {
 		result["hint"] = "镜像构建成功但容器未处于运行态，用 app_logs 看容器输出，把 last_error 原样转述给用户。"
 		result["last_error"] = detail.App.LastError

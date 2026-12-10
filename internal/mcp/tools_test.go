@@ -305,3 +305,66 @@ func TestToolAppRequestOmitsEmpty(t *testing.T) {
 		}
 	}
 }
+
+// TestToolDeployWaitsForAppRunning 覆盖一个真实踩到的缺陷：
+// 构建状态变成 built 时，容器可能还在起（Python 首次拉基础镜像要十几秒），
+// 此时 app_deploy 若直接返回，会给出 status=building、success=false，让模型误判失败。
+//
+// 这个用例让假控制面前两次返回 building、第三次返回 running，断言最终 success=true。
+func TestToolDeployWaitsForAppRunning(t *testing.T) {
+	detailCalls := 0
+	session := newSession(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/build"):
+			_, _ = w.Write([]byte(`{"build_id":"bld_1","revision":1,"status":"building"}`))
+		case strings.Contains(r.URL.Path, "/builds/"):
+			// 构建阶段立刻完成
+			_, _ = w.Write([]byte(`{"id":"bld_1","status":"built","revision":1}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/apps/"):
+			detailCalls++
+			if detailCalls < 3 {
+				_, _ = w.Write([]byte(`{"app":{"id":"app_1","status":"building","revision":1}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"app":{"id":"app_1","status":"running","revision":1,"slug":"calc"},` +
+				`"container":{"name":"app-1","state":"running","ip":"172.28.0.2","port":8080}}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	text, isErr := callTool(t, session, "app_deploy", map[string]any{"app_id": "app_1"})
+	if isErr {
+		t.Fatalf("不应是错误结果: %s", text)
+	}
+	if !strings.Contains(text, `"success":true`) {
+		t.Fatalf("应等到 running 再返回，实际: %s", text)
+	}
+	if detailCalls < 3 {
+		t.Fatalf("详情查询次数=%d，说明没有真正等待应用启动", detailCalls)
+	}
+}
+
+// TestToolDeployReportsFailureWhenAppFails 覆盖「构建成功但应用起不来」。
+func TestToolDeployReportsFailureWhenAppFails(t *testing.T) {
+	session := newSession(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/build"):
+			_, _ = w.Write([]byte(`{"build_id":"bld_2","revision":1}`))
+		case strings.Contains(r.URL.Path, "/builds/"):
+			_, _ = w.Write([]byte(`{"id":"bld_2","status":"built","revision":1}`))
+		default:
+			_, _ = w.Write([]byte(`{"app":{"id":"app_1","status":"failed","last_error":"容器未保持运行"}}`))
+		}
+	})
+
+	text, isErr := callTool(t, session, "app_deploy", map[string]any{"app_id": "app_1"})
+	if isErr {
+		t.Fatalf("不应是协议错误: %s", text)
+	}
+	if !strings.Contains(text, `"success":false`) || !strings.Contains(text, "容器未保持运行") {
+		t.Fatalf("应返回失败原因，实际: %s", text)
+	}
+}
