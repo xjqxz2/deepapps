@@ -50,6 +50,12 @@ func (b *Boost) newGatewayHandler() http.Handler {
 	}
 	return gateway.New(gateway.Config{
 		Resolver: gatewayResolver{apps: b.apps, coldStartWait: wait},
-		Logger:   b.logger,
+		// 页面被访问即视为使用：顺延 TTL（网关内部按 60 秒节流）。
+		Touch: func(ctx context.Context, appID string) {
+			if err := b.apps.Touch(ctx, appID); err != nil {
+				b.logger.Warn("顺延应用生命周期失败", "app_id", appID, "err", err)
+			}
+		},
+		Logger: b.logger,
 	})
 }

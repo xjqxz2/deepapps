@@ -52,7 +52,10 @@ type Resolver interface {
 // Config 是网关配置。
 type Config struct {
 	Resolver Resolver
-	Logger   *slog.Logger
+	// Touch 在每次成功转发后调用，用于**顺延应用的生命周期**（滑动 TTL）。
+	// 可为空：为空时网关只读不写。
+	Touch  func(ctx context.Context, appID string)
+	Logger *slog.Logger
 	// CacheTTL 是解析结果缓存时长。
 	// 每个页面请求都要解析一次太浪费（一个页面几十个资源请求），
 	// 而容器 IP 只在重建时变，几秒误差可以接受。
@@ -68,7 +71,15 @@ type Gateway struct {
 	mu    sync.RWMutex
 	cache map[string]cacheEntry
 	now   func() time.Time // 便于测试注入
+
+	// touchedAt 记录每个应用上次「顺延生命周期」的时刻，用于节流。
+	// 一个页面几十个资源请求，不节流就是几十次写库。
+	touchMu   sync.Mutex
+	touchedAt map[string]time.Time
 }
+
+// touchInterval 是顺延生命周期的节流间隔。
+const touchInterval = 60 * time.Second
 
 type cacheEntry struct {
 	target  Target
@@ -92,9 +103,10 @@ func New(cfg Config) *Gateway {
 		ttl = 10 * time.Second
 	}
 	g := &Gateway{
-		cfg:   Config{Resolver: cfg.Resolver, Logger: logger, CacheTTL: ttl},
-		cache: make(map[string]cacheEntry),
-		now:   time.Now,
+		cfg:       Config{Resolver: cfg.Resolver, Touch: cfg.Touch, Logger: logger, CacheTTL: ttl},
+		cache:     make(map[string]cacheEntry),
+		touchedAt: make(map[string]time.Time),
+		now:       time.Now,
 	}
 
 	g.proxy = &httputil.ReverseProxy{
@@ -149,6 +161,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 浏览器会把完整路径告诉应用：应用生成的绝对路径（/assets/x.js）依然会丢前缀，
 	// 用 X-Forwarded-Prefix 提示应用（或中间件）自行拼接。
 	r.Header.Set("X-Forwarded-Prefix", pathPrefix+appID)
+
+	// 有人打开了页面 = 这个应用在被使用，生命周期按 TTL 往后顺延。
+	g.touch(appID)
+
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, target)))
 }
 
@@ -199,6 +215,32 @@ func (g *Gateway) resolve(ctx context.Context, appID string) (Target, error) {
 	g.mu.Unlock()
 
 	return target, err
+}
+
+// touch 顺延应用的生命周期（60 秒节流）。
+//
+// 节流不是优化，是必需：一个页面会带几十个资源请求，每个都写库既慢又无意义。
+func (g *Gateway) touch(appID string) {
+	if g.cfg.Touch == nil {
+		return
+	}
+	now := g.now()
+
+	g.touchMu.Lock()
+	last, ok := g.touchedAt[appID]
+	if ok && now.Sub(last) < touchInterval {
+		g.touchMu.Unlock()
+		return
+	}
+	g.touchedAt[appID] = now
+	g.touchMu.Unlock()
+
+	// 异步：不能让一次写库失败影响页面本身。
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		g.cfg.Touch(ctx, appID)
+	}()
 }
 
 // splitPath 把 /apps/<id>/<rest> 拆成 app_id 与剩余路径。

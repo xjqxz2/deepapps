@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -275,5 +276,67 @@ func TestResolveGenericError(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("状态码=%d，期望 502", resp.StatusCode)
+	}
+}
+
+// TestTouchThrottled 覆盖生命周期顺延的节流：一个页面的几十个资源请求
+// 不能每个都写库，但第一次访问必须立刻生效。
+func TestTouchThrottled(t *testing.T) {
+	be := backend(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+
+	var mu sync.Mutex
+	touched := 0
+	gw := New(Config{
+		Resolver: &fakeResolver{target: targetOf(t, be)},
+		Touch: func(ctx context.Context, appID string) {
+			mu.Lock()
+			touched++
+			mu.Unlock()
+		},
+		// 固定时钟，避免测试依赖真实时间
+	})
+	now := time.Now()
+	gw.now = func() time.Time { return now }
+
+	front := httptest.NewServer(gw)
+	defer front.Close()
+
+	get := func() {
+		resp, err := http.Get(front.URL + "/apps/app_1/x.js")
+		if err != nil {
+			t.Fatalf("请求失败: %v", err)
+		}
+		resp.Body.Close()
+	}
+
+	get()
+	time.Sleep(50 * time.Millisecond) // 等异步 touch 完成
+	mu.Lock()
+	first := touched
+	mu.Unlock()
+	if first != 1 {
+		t.Fatalf("首次访问应触发 1 次 touch，实际 %d", first)
+	}
+
+	// 同一分钟内再访问若干次：不应再触发。
+	get()
+	get()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	second := touched
+	mu.Unlock()
+	if second != 1 {
+		t.Fatalf("60 秒内不应重复 touch，实际 %d 次", second)
+	}
+
+	// 时间推进超过节流窗口后，应再次触发。
+	now = now.Add(2 * time.Minute)
+	get()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	third := touched
+	mu.Unlock()
+	if third != 2 {
+		t.Fatalf("超过节流窗口后应再次 touch，实际 %d 次", third)
 	}
 }
