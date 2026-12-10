@@ -27,6 +27,9 @@ const serverInstructions = `你是 deepapps 的运维助手。deepapps 负责把
 3. app_deploy 触发部署并等待结果（默认 wait=true，会告诉你是否真的跑起来了）；
 4. app_get 拿 container.ip 与 container.port，把「应用已就绪」告诉用户；
 5. 需要排障时用 app_logs（容器标准输出）或 app_build_status（构建日志尾部）。
+6. **应用不只是页面**：它暴露的接口可以用 app_request 直接调用（传参 → 拿返回值 → 继续推理）。
+   比如应用有个 POST /api/sum，就 app_request(app_id, method=POST, path=/api/sum, body='{"a":1,"b":2}')。
+   先 app_get 看 container.port，再确认应用实际暴露了哪些路径（看 app_logs 或源码）。
 
 规则：
 - 部署之后一定要看返回值里的 status：只有 running 才算成功；failed 时把 last_error 原样转述给用户，不要自己编原因。

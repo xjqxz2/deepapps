@@ -69,6 +69,16 @@ type logsArgs struct {
 	Tail  int    `json:"tail,omitempty" jsonschema:"可选：日志行数，默认 200，最大 2000"`
 }
 
+// requestArgs 是 app_request 的参数。
+type requestArgs struct {
+	AppID     string            `json:"app_id" jsonschema:"应用 ID（必须正在运行）"`
+	Method    string            `json:"method,omitempty" jsonschema:"可选：GET/POST/PUT/PATCH/DELETE/HEAD，默认 GET"`
+	Path      string            `json:"path,omitempty" jsonschema:"可选：应用内路径，以 / 开头，默认 /"`
+	Headers   map[string]string `json:"headers,omitempty" jsonschema:"可选：附加请求头"`
+	Body      string            `json:"body,omitempty" jsonschema:"可选：请求体（JSON 或纯文本），上限 256KB"`
+	TimeoutMS int               `json:"timeout_ms,omitempty" jsonschema:"可选：超时毫秒，默认 30000，上限 120000"`
+}
+
 // deleteArgs 是 app_delete 的参数。
 type deleteArgs struct {
 	AppID   string `json:"app_id" jsonschema:"应用 ID"`
@@ -266,7 +276,37 @@ func (s *Server) registerTools(server *mcpsdk.Server) {
 		return jsonResult(decodeRaw(out)), nil, nil
 	})
 
-	// 13) 对账
+	// 13) 调用应用（应用通道）
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name: "app_request",
+		Description: "在你写的应用里执行一次 HTTP 调用，拿回状态码与响应体。" +
+			"应用不只是给用户看的页面：它暴露的接口可以当成工具来用（传参、拿结果、再继续推理）。" +
+			"只能调用本应用自己的地址，不接受任意 URL。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, args requestArgs) (*mcpsdk.CallToolResult, any, error) {
+		payload := map[string]any{}
+		if args.Method != "" {
+			payload["method"] = args.Method
+		}
+		if args.Path != "" {
+			payload["path"] = args.Path
+		}
+		if len(args.Headers) > 0 {
+			payload["headers"] = args.Headers
+		}
+		if args.Body != "" {
+			payload["body"] = args.Body
+		}
+		if args.TimeoutMS > 0 {
+			payload["timeout_ms"] = args.TimeoutMS
+		}
+		out, err := s.client.Invoke(ctx, args.AppID, payload)
+		if err != nil {
+			return errResult(err), nil, nil
+		}
+		return jsonResult(decodeRaw(out)), nil, nil
+	})
+
+	// 14) 对账
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name: "app_reconcile",
 		Description: "强制让数据库与 Docker 实况对齐（收养手工起的容器、修正漂移状态、清理空网络）。" +

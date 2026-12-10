@@ -31,6 +31,8 @@ const (
 	CodeImageGone = "image_gone"
 	// CodeContainerGone 表示容器不存在。
 	CodeContainerGone = "container_gone"
+	// CodeAppNotRunning 表示应用没有运行实例（调用应用接口时）。
+	CodeAppNotRunning = "app_not_running"
 	// CodeBaseImageDenied 表示基础镜像不在白名单。
 	CodeBaseImageDenied = "base_image_denied"
 	// CodeBuildFailed 表示构建同步阶段失败。
@@ -61,6 +63,7 @@ var statusByCode = map[string]int{
 	CodeSourceTooLarge:    http.StatusRequestEntityTooLarge,
 	CodeImageGone:         http.StatusGone,
 	CodeContainerGone:     http.StatusGone,
+	CodeAppNotRunning:     http.StatusServiceUnavailable,
 	CodeBaseImageDenied:   http.StatusBadRequest,
 	CodeBuildFailed:       http.StatusInternalServerError,
 	CodeQuotaExceeded:     http.StatusTooManyRequests,

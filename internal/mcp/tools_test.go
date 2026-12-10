@@ -89,7 +89,7 @@ func TestToolsRegistered(t *testing.T) {
 	want := []string{
 		"app_list", "app_get", "app_create", "app_put_files", "app_deploy",
 		"app_build_status", "app_start", "app_stop", "app_restart",
-		"app_rollback", "app_logs", "app_delete", "app_reconcile",
+		"app_rollback", "app_logs", "app_delete", "app_reconcile", "app_request",
 	}
 	for _, name := range want {
 		if !names[name] {
@@ -253,5 +253,55 @@ func TestToolRejectsTraversalViaFiles(t *testing.T) {
 	})
 	if !isErr {
 		t.Fatalf("路径穿越应被拒绝: %s", text)
+	}
+}
+
+// TestToolAppRequest 覆盖应用通道：把请求送进应用并带回状态码与响应体。
+func TestToolAppRequest(t *testing.T) {
+	var gotPath string
+	var payload map[string]any
+	session := newSession(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":200,"body":"{\"sum\":3}","base64":false,"bytes":11}`))
+	})
+
+	text, isErr := callTool(t, session, "app_request", map[string]any{
+		"app_id": "app_1",
+		"method": "POST",
+		"path":   "/api/sum",
+		"body":   `{"a":1,"b":2}`,
+	})
+	if isErr {
+		t.Fatalf("不应是错误结果: %s", text)
+	}
+	if gotPath != "/v1/apps/app_1/invoke" {
+		t.Fatalf("请求路径=%q", gotPath)
+	}
+	if payload["path"] != "/api/sum" || payload["method"] != "POST" {
+		t.Fatalf("透传参数不对: %v", payload)
+	}
+	if !strings.Contains(text, "sum") {
+		t.Fatalf("结果应含应用返回内容: %s", text)
+	}
+}
+
+// TestToolAppRequestOmitsEmpty 覆盖可选参数：没给的不该塞空值进去。
+func TestToolAppRequestOmitsEmpty(t *testing.T) {
+	var payload map[string]any
+	session := newSession(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":200}`))
+	})
+
+	if _, isErr := callTool(t, session, "app_request", map[string]any{"app_id": "app_1"}); isErr {
+		t.Fatal("不应是错误结果")
+	}
+	for _, k := range []string{"method", "path", "headers", "body", "timeout_ms"} {
+		if _, ok := payload[k]; ok {
+			t.Fatalf("未指定的 %q 不应出现: %v", k, payload)
+		}
 	}
 }

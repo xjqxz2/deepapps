@@ -75,6 +75,7 @@ HTTP 传输遵循 MCP 的 streamable HTTP（POST + 可选 SSE）。
 | `app_start` / `app_stop` / `app_restart` | `app_id` | 生命周期结果 | 幂等 |
 | `app_rollback` | `app_id`, `revision` | 生命周期结果 | 秒级切回历史镜像 |
 | `app_logs` | `app_id`, `tail?` | `{log, bytes, truncated}` | 容器 stdout+stderr |
+| `app_request` | `app_id`, `method?`, `path?`, `headers?`, `body?`, `timeout_ms?` | `{status, headers, body, base64, bytes, truncated, duration_ms}` | **应用通道**：在应用里执行一次 HTTP 调用 |
 | `app_delete` | `app_id`, `confirm` | `{deleted, removed}` | **必须 `confirm=true`** |
 | `app_reconcile` | — | 对账结果 | 强制与 Docker 实况对齐 |
 
@@ -121,6 +122,30 @@ HTTP 传输遵循 MCP 的 streamable HTTP（POST + 可选 SSE）。
 协议错误会让客户端重试或断开，反而丢了这些信息。
 
 ---
+
+### 2.3 `app_request`：应用通道
+
+同一个应用有两种用法：**人看页面，AI 调接口**。`app_request` 就是把后者接进来——
+应用暴露的接口变成 agent 可以调用的能力（传参 → 拿返回值 → 继续推理）。
+
+```json
+{ "app_id": "app_01j...", "method": "POST", "path": "/api/sum", "body": "{\"a\":1,\"b\":2}" }
+```
+
+约束（都不可绕过）：
+
+| 项 | 限制 | 为什么 |
+| --- | --- | --- |
+| 目标 | 只解析 `app_id` → 本 owner 的容器地址 | 不接受任意 URL，防 SSRF |
+| 路径 | 必须以 `/` 开头，不接受 `://` 或 `//` | 同上 |
+| 方法 | GET/POST/PUT/PATCH/DELETE/HEAD | 白名单 |
+| 请求体 | ≤ 256KB | agent 误写不至于打爆内存 |
+| 响应体 | ≤ 1MB，超出标记 `truncated` | 同上 |
+| 超时 | 默认 30s，上限 120s | 对话里不能等太久 |
+| 重定向 | **不跟随**，原样返回 302 与 Location | 跟过去等于允许跳到任意外部地址 |
+| 二进制 | 非 UTF-8 响应转 base64 并标 `base64=true` | 模型读不了乱码 |
+
+应用未运行返回 `app_not_running`（503）；越权与不存在都按 `app_not_found`（404）处理。
 
 ## 3. 错误传递
 

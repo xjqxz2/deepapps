@@ -99,3 +99,20 @@ type LogsRequest struct {
 func (r *LogsRequest) Bind(c *gin.Context) error {
 	return c.ShouldBindQuery(r)
 }
+
+// InvokeAppRequest 是 POST /v1/apps/:id/invoke 的入参。
+//
+// 用途：让调用方（agent）在应用容器里执行一次 HTTP 调用，
+// 把「AI 写出来的应用」当成一个可执行的能力，而不只是一个页面。
+type InvokeAppRequest struct {
+	Method    string            `json:"method"`     // GET/POST/PUT/PATCH/DELETE/HEAD，默认 GET
+	Path      string            `json:"path"`       // 以 / 开头的相对路径
+	Headers   map[string]string `json:"headers"`    // 可选附加请求头
+	Body      string            `json:"body"`       // 可选请求体（≤256KB）
+	TimeoutMS int               `json:"timeout_ms"` // 可选超时，默认 30s，上限 120s
+}
+
+// Bind 绑定 JSON body。
+func (r *InvokeAppRequest) Bind(c *gin.Context) error {
+	return c.ShouldBindJSON(r)
+}

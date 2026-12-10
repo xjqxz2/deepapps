@@ -63,6 +63,7 @@ func NewRouter(h *v1.Handler, apiKey string, logger *slog.Logger, appsHandler ht
 		apps.POST("/:id/restart", h.Restart)     // 重启
 		apps.POST("/:id/rollback", h.Rollback)   // 回滚到历史镜像
 		apps.GET("/:id/logs", h.Logs)            // 容器日志尾部
+		apps.POST("/:id/invoke", h.Invoke)       // 在应用容器里执行一次 HTTP 调用
 	}
 
 	return r

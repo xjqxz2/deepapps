@@ -118,3 +118,35 @@ func (h *Handler) Delete(c *gin.Context) {
 
 // 确保 net/http 被引用（MaxBytesReader 在 build.go 里用）。
 var _ = http.StatusOK
+
+// Invoke 在应用容器里执行一次 HTTP 调用。
+//
+// 这是「应用通道」：agent 可以把 AI 写出来的应用当成工具调用（传参、拿返回值），
+// 而不只是给用户一个页面链接。
+func (h *Handler) Invoke(c *gin.Context) {
+	owner := middleware.OwnerFrom(c)
+
+	var idReq requests.AppIDRequest
+	if err := idReq.Bind(c); err != nil {
+		bindErr(c)
+		return
+	}
+	var body requests.InvokeAppRequest
+	if err := body.Bind(c); err != nil {
+		bindErr(c)
+		return
+	}
+
+	res, err := h.apps.Invoke(c.Request.Context(), owner, idReq.ID, app.InvokeRequest{
+		Method:    body.Method,
+		Path:      body.Path,
+		Headers:   body.Headers,
+		Body:      body.Body,
+		TimeoutMS: body.TimeoutMS,
+	})
+	if err != nil {
+		fail(c, h.logger, err)
+		return
+	}
+	responses.OK(c, res)
+}

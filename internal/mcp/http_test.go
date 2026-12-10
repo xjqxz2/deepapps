@@ -91,8 +91,8 @@ func TestHTTPMCPEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("列工具失败: %v", err)
 	}
-	if len(tools.Tools) != 13 {
-		t.Fatalf("工具数=%d，期望 13", len(tools.Tools))
+	if len(tools.Tools) != 14 {
+		t.Fatalf("工具数=%d，期望 14", len(tools.Tools))
 	}
 
 	res, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "app_list", Arguments: map[string]any{}})

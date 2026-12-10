@@ -55,6 +55,7 @@ internal
   recycle          TTL 与闲置回收（判定是纯函数）
   reconcile        与 Docker 实况对齐、收养容器
   gateway          路径网关：/apps/<app_id> → 应用容器（nginx 的前置路由）
+                  另有 app_request：agent 直接调用应用接口（应用通道）
   mcp              MCP server：把控制面能力暴露成 13 个工具（HTTP 端点 + stdio 调试）
   model            ULID 与可注入时钟
   testutil         单测专用：临时库与测试配置
@@ -300,7 +301,9 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 - 与命令面分监听：命令面 :9823 是 REST，MCP :9824 是工具接口，独立开关与限流。
 - 每个请求带 `X-Deepapps-Key` + `X-Deepapps-Owner`；owner **会话级绑定**，
   同一 owner 复用同一 Server 实例，不同 owner 隔离。
-- 13 个工具，统一 `app_` 前缀。
+- 14 个工具，统一 `app_` 前缀。其中 `app_request` 是**应用通道**：在应用容器里执行一次
+  HTTP 调用，让 agent 把「自己写的应用」当工具用（人看页面，AI 调接口）。
+  只能打本 owner 的应用容器（不接受任意 URL），不跟随重定向，响应 1MB 上限、二进制转 base64。
 - **通过 HTTP 调控制面**，不直接调 internal：白名单/限额/owner 隔离只在服务端实现一次，
   MCP 不能成为第二条绕过路径。
 - owner 来自 `X-Deepapps-Owner` 请求头（stdio 模式来自 `DEEPAPPS_OWNER`），

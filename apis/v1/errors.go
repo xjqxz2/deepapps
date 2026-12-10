@@ -28,6 +28,10 @@ func fail(c *gin.Context, logger *slog.Logger, err error) {
 		responses.Fail(c, responses.CodeConflict, err.Error())
 	case errors.Is(err, app.ErrImageGone):
 		responses.Fail(c, responses.CodeImageGone, err.Error())
+	case errors.Is(err, app.ErrNotRunning):
+		responses.Fail(c, responses.CodeAppNotRunning, "应用当前未运行")
+	case errors.Is(err, app.ErrInvalidInvoke):
+		responses.Fail(c, responses.CodeInvalidArgument, err.Error())
 	case errors.Is(err, app.ErrContainerGone):
 		responses.Fail(c, responses.CodeContainerGone, "容器不存在，请先启动应用")
 	case errors.Is(err, app.ErrQuotaExceeded), errors.Is(err, build.ErrQueueFull):

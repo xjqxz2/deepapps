@@ -257,6 +257,13 @@ func (c *Client) Delete(ctx context.Context, id string) (json.RawMessage, error)
 	return out, err
 }
 
+// Invoke 在应用容器里执行一次 HTTP 调用（应用通道）。
+func (c *Client) Invoke(ctx context.Context, id string, payload map[string]any) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := c.callJSON(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(id)+"/invoke", payload, &out)
+	return out, err
+}
+
 // Reconcile 强制与 Docker 实况对齐。
 func (c *Client) Reconcile(ctx context.Context) (json.RawMessage, error) {
 	var out json.RawMessage
