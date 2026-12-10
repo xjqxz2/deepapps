@@ -46,14 +46,18 @@ type InvokeRequest struct {
 }
 
 // InvokeResult 是应用返回的结果。
+//
+// 字段名用 snake_case：对外 JSON 与其它接口保持一致，
+// 默认的 Go 字段名（Status/Body/DurationMS）会和整个项目的约定打架，
+// 调用方按 snake_case 取值会全部拿不到。
 type InvokeResult struct {
-	Status     int               // HTTP 状态码
-	Headers    map[string]string // 精选响应头（不含 Set-Cookie 等敏感项）
-	Body       string            // 响应体；二进制时为 base64
-	Base64     bool              // Body 是否为 base64
-	Bytes      int               // 原始响应体字节数
-	Truncated  bool              // 是否因超出上限被截断
-	DurationMS int64             // 耗时
+	Status     int               `json:"status"`      // HTTP 状态码
+	Headers    map[string]string `json:"headers"`     // 精选响应头（不含 Set-Cookie 等敏感项）
+	Body       string            `json:"body"`        // 响应体；二进制时为 base64
+	Base64     bool              `json:"base64"`      // Body 是否为 base64
+	Bytes      int               `json:"bytes"`       // 原始响应体字节数
+	Truncated  bool              `json:"truncated"`   // 是否因超出上限被截断
+	DurationMS int64             `json:"duration_ms"` // 耗时
 }
 
 // Invoke 在应用容器里执行一次 HTTP 调用。
