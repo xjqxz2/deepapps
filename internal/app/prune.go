@@ -110,9 +110,28 @@ func imageTagOf(a *App, b build.Build) string {
 // 只更新这一列，绝不整行写回——对账线程也会写这一列，整行写回会互相覆盖。
 func (s *Service) Touch(ctx context.Context, appID string) error {
 	now := model.Now()
-	return dalUpdate(ctx, s.db, appID, map[string]any{
-		"last_access_at": now,
-	})
+
+	// 滑动过期：每次使用都把到期时间推到「现在 + TTL」。
+	// 语义是「从最后一次使用开始算存活时间」，而不是从启动时刻固定算——
+	// 否则用户第 23 小时才用一次，第 24 小时就被回收，体验很差。
+	//
+	// 先读 ttl（一次主键查询，调用方已做节流），再按需更新 expires_at。
+	var row struct {
+		TTL       int        `gorm:"column:ttl_seconds"`
+		ExpiresAt *time.Time `gorm:"column:expires_at"`
+	}
+	if err := s.db.WithContext(ctx).Model(&App{}).
+		Select("ttl_seconds, expires_at").
+		Where("id = ?", appID).Take(&row).Error; err != nil {
+		// 查不到就只更新活动时间，不因为一次读失败把调用方带崩。
+		return dalUpdate(ctx, s.db, appID, map[string]any{"last_access_at": now})
+	}
+
+	fields := map[string]any{"last_access_at": now}
+	if row.TTL > 0 {
+		fields["expires_at"] = now.Add(time.Duration(row.TTL) * time.Second)
+	}
+	return dalUpdate(ctx, s.db, appID, fields)
 }
 
 // ResetExpiry 按 TTL 重新计算到期时间（start/restart/rollback 成功后调用）。

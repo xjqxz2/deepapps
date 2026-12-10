@@ -135,10 +135,12 @@ func TestInvokeRejectsCrossOwner(t *testing.T) {
 	}
 }
 
-// TestInvokeRejectsNotRunning 覆盖未运行的应用。
-func TestInvokeRejectsNotRunning(t *testing.T) {
+// TestInvokeRejectsFailedApp 覆盖失败的应用：不能盲目冷启动，需要重新部署。
+//
+// 注意 stopped / recycled 不在此列——它们会在调用时被自动拉起（见 coldstart_test）。
+func TestInvokeRejectsFailedApp(t *testing.T) {
 	st, a, _ := invokeStack(t, func(w http.ResponseWriter, r *http.Request) {})
-	if err := st.db.Model(&App{}).Where("id = ?", a.ID).Update("status", StatusStopped).Error; err != nil {
+	if err := st.db.Model(&App{}).Where("id = ?", a.ID).Update("status", StatusFailed).Error; err != nil {
 		t.Fatalf("改状态: %v", err)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"deepapps/internal/app"
 	"deepapps/internal/gateway"
@@ -14,15 +15,18 @@ import (
 // 适配放在组合根而不是让 app 依赖 gateway：业务包不该知道「有个 HTTP 网关」
 // 这种事，它只回答「这个应用现在跑在哪」。
 type gatewayResolver struct {
-	apps *app.Service
+	apps          *app.Service
+	coldStartWait time.Duration
 }
 
-// ResolveForGateway 实现 gateway.Resolver。
-func (r gatewayResolver) ResolveForGateway(ctx context.Context, appID string) (gateway.Target, error) {
-	target, err := r.apps.ResolveRunning(ctx, appID)
+// EnsureForGateway 实现 gateway.Resolver：需要时按需冷启动。
+func (r gatewayResolver) EnsureForGateway(ctx context.Context, appID string) (gateway.Target, error) {
+	target, err := r.apps.EnsureRunning(ctx, appID, r.coldStartWait)
 	switch {
 	case errors.Is(err, app.ErrNotFound):
 		return gateway.Target{}, gateway.ErrNotFound
+	case errors.Is(err, app.ErrColdStartTimeout):
+		return gateway.Target{Status: target.Status}, gateway.ErrStarting
 	case errors.Is(err, app.ErrNotRunning):
 		return gateway.Target{Status: target.Status}, gateway.ErrNotRunning
 	case err != nil:
@@ -40,8 +44,12 @@ func (b *Boost) newGatewayHandler() http.Handler {
 		b.logger.Info("路径网关已禁用（gateway.enabled=false）")
 		return nil
 	}
+	wait := time.Duration(b.cfg.Gateway.ColdStartTimeoutSec) * time.Second
+	if wait <= 0 {
+		wait = 25 * time.Second
+	}
 	return gateway.New(gateway.Config{
-		Resolver: gatewayResolver{apps: b.apps},
+		Resolver: gatewayResolver{apps: b.apps, coldStartWait: wait},
 		Logger:   b.logger,
 	})
 }

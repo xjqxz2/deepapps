@@ -45,6 +45,10 @@ type GatewayConfig struct {
 	// Enabled 控制是否把 /apps/<app_id> 挂到主服务上。
 	// 没有独立监听地址：页面与 API 共用一个端口（对外只有 nginx 一个入口）。
 	Enabled bool `yaml:"enabled"`
+	// ColdStartTimeoutSec 是「按需冷启动」的最长等待秒数。
+	// 应用被 TTL 回收后再被访问时，网关会拉起容器并在此时限内等待；
+	// 超时返回 503 app_starting（带 Retry-After），而不是当成故障。
+	ColdStartTimeoutSec int `yaml:"cold_start_timeout_sec"`
 }
 
 // MCPConfig 是 MCP HTTP 端点的配置。
@@ -195,7 +199,7 @@ func Default() *Config {
 			PortDefault:       8080,
 			PortMin:           1024,
 			PidsLimit:         128,
-			TTLSecondsDefault: 3600,
+			TTLSecondsDefault: 86400,  // 1 天：按「最后一次使用」滑动计算
 			TTLSecondsMax:     604800, // 7 天
 			HealthTimeout:     60 * time.Second,
 			HealthInterval:    500 * time.Millisecond,
@@ -205,8 +209,10 @@ func Default() *Config {
 			CrashLoopCount:    5,
 		},
 		Recycle: RecycleConfig{
-			Enabled:         true,
-			Idle:            30 * time.Minute,
+			Enabled: true,
+			// 默认关闭：生命周期由 TTL（按最后一次使用滑动）决定。
+			// 开启闲置回收会与它冲突——30 分钟没访问就被回收，1 天的 TTL 就失去意义。
+			Idle:            0,
 			ScanInterval:    30 * time.Second,
 			RetainRevisions: 3,
 		},
@@ -402,6 +408,7 @@ func applyEnv(cfg *Config) {
 	boolean("DEEPAPPS_MCP_ENABLED", &cfg.MCP.Enabled)
 	str("DEEPAPPS_MCP_LISTEN", &cfg.MCP.Listen)
 	boolean("DEEPAPPS_GATEWAY_ENABLED", &cfg.Gateway.Enabled)
+	num("DEEPAPPS_GATEWAY_COLD_START_TIMEOUT_SEC", &cfg.Gateway.ColdStartTimeoutSec)
 
 	boolean("DEEPAPPS_RECYCLE_ENABLED", &cfg.Recycle.Enabled)
 	dur("DEEPAPPS_RECYCLE_IDLE", &cfg.Recycle.Idle)

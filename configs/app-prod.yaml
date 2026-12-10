@@ -33,3 +33,6 @@ mcp:
 # 关掉它就不会注册 /apps 路由，nginx 那条 location 会直接 404。
 gateway:
   enabled: true
+  # 应用被 TTL 回收后再被访问时，网关会拉起容器并最多等这么久；
+  # 超时返回 503 app_starting（带 Retry-After）。
+  cold_start_timeout_sec: 25

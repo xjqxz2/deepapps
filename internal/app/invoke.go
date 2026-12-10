@@ -75,10 +75,6 @@ func (s *Service) Invoke(ctx context.Context, owner uint64, appID string, in Inv
 	if err := s.db.WithContext(ctx).Where("id = ? AND owner = ?", appID, owner).First(&a).Error; err != nil {
 		return nil, ErrNotFound
 	}
-	if a.Status != StatusRunning || a.ContainerName == "" {
-		return nil, ErrNotRunning
-	}
-
 	// 2) 参数校验。
 	method := strings.ToUpper(strings.TrimSpace(in.Method))
 	if method == "" {
@@ -103,9 +99,13 @@ func (s *Service) Invoke(ctx context.Context, owner uint64, appID string, in Inv
 		timeout = invokeMaxTime
 	}
 
-	// 3) 解析容器地址（以 Docker 实况为准）。
-	target, err := s.ResolveRunning(ctx, appID)
+	// 3) 解析容器地址（以 Docker 实况为准）；若已被 TTL 回收则按需冷启动，
+	//    与页面访问同一个语义：链接还有效，就不该给调用方 503。
+	target, err := s.EnsureRunning(ctx, appID, 25*time.Second)
 	if err != nil {
+		if errors.Is(err, ErrColdStartTimeout) {
+			return nil, fmt.Errorf("应用正在启动，请稍后重试")
+		}
 		return nil, err
 	}
 

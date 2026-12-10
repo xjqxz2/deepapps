@@ -31,6 +31,9 @@ var ErrNotFound = errors.New("应用不存在")
 // ErrNotRunning 表示应用存在但当前没有可用的运行实例。
 var ErrNotRunning = errors.New("应用未运行")
 
+// ErrStarting 表示应用正在冷启动，等待超时。
+var ErrStarting = errors.New("应用正在启动")
+
 // Target 是网关解析出的后端地址。
 type Target struct {
 	IP     string // 容器在 dt-u<uid> 网络里的 IPv4
@@ -38,9 +41,12 @@ type Target struct {
 	Status string // 应用状态，用于错误提示
 }
 
-// Resolver 由 app.Service 实现：按 app_id 找到当前运行实例。
+// Resolver 由 app.Service 实现：按 app_id 拿到可转发的后端。
+//
+// 名字是 Ensure 而不是 Resolve：TTL 到期后容器已被回收，
+// 此时应当**按需冷启动**再转发，而不是给用户 503。
 type Resolver interface {
-	ResolveForGateway(ctx context.Context, appID string) (Target, error)
+	EnsureForGateway(ctx context.Context, appID string) (Target, error)
 }
 
 // Config 是网关配置。
@@ -124,9 +130,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, "app_not_found", "应用不存在")
 		return
+	case errors.Is(err, ErrStarting):
+		// 冷启动比预期慢：告诉调用方「在启动，稍后重试」，而不是当成故障。
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "app_starting",
+			"应用正在启动（已过期，正在按需唤醒），请稍后重试")
+		return
 	case errors.Is(err, ErrNotRunning):
 		writeError(w, http.StatusServiceUnavailable, "app_not_running",
-			"应用当前未运行（可能已停止或被回收）")
+			"应用当前未运行（可能已停止或启动失败）")
 		return
 	case err != nil:
 		g.cfg.Logger.Warn("网关解析失败", "app_id", appID, "err", err)
@@ -174,7 +186,7 @@ func (g *Gateway) resolve(ctx context.Context, appID string) (Target, error) {
 		return entry.target, entry.err
 	}
 
-	target, err := g.cfg.Resolver.ResolveForGateway(ctx, appID)
+	target, err := g.cfg.Resolver.EnsureForGateway(ctx, appID)
 
 	g.mu.Lock()
 	// 失败也缓存，但只缓存很短时间：避免应用刚重启时被大量请求反复打 DB，

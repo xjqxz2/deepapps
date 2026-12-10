@@ -19,7 +19,7 @@ type fakeResolver struct {
 	calls  int
 }
 
-func (f *fakeResolver) ResolveForGateway(ctx context.Context, appID string) (Target, error) {
+func (f *fakeResolver) EnsureForGateway(ctx context.Context, appID string) (Target, error) {
 	f.calls++
 	return f.target, f.err
 }
@@ -155,6 +155,7 @@ func TestErrors(t *testing.T) {
 	}{
 		{"不存在", ErrNotFound, http.StatusNotFound, "app_not_found"},
 		{"未运行", ErrNotRunning, http.StatusServiceUnavailable, "app_not_running"},
+		{"启动中", ErrStarting, http.StatusServiceUnavailable, "app_starting"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

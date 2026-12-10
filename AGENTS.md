@@ -245,13 +245,23 @@ SPA 用 hash 路由，不需要任何 rewrite 规则。
 裁剪时镜像名优先取库里的 `builds.image`，为空则按 `deepapps/<app>:r<N>` 推导——
 只依赖库列会漏删（历史/收养数据该列为空）。
 
-### 7.6 回收
+### 7.6 生命周期（TTL 滑动 + 按需冷启动）
 
-- TTL：`expires_at = 启动时刻 + ttl_seconds`；`ttl_seconds=0` 为永不过期。
-- 闲置：`now - last_access_at >= recycle.idle`（默认 30 分钟）。
-- `last_access_at` 更新来源：start/restart/rollback 成功；巡检发现容器网卡累计字节增长。
+- **TTL 是滑动的**：`expires_at = last_access_at + ttl_seconds`，默认 1 天。
+  即「从最后一次使用开始算存活时间」：t0 启动、t0+0.5d 最后使用 → t0+1.5d 到期。
+  `ttl_seconds=0` 表示永不过期。
+- `last_access_at` 的更新来源（都会顺延到期时间）：
+  start / restart / rollback 成功；**页面被访问**（`/apps/` 网关，60 秒节流）；
+  **接口被调用**（`app_request`）；巡检发现容器网卡累计字节增长。
+- 闲置回收默认**关闭**（`recycle.idle = 0`）：它和滑动 TTL 冲突——
+  30 分钟没访问就回收，1 天的 TTL 就失去意义。需要时仍可开启。
+- **到期不是删除，是关机**：回收 = 停容器 + 删容器，镜像与源码保留（受保留策略约束）。
+- **下次访问自动冷启动**：`/apps/<id>/` 或 `app_request` 命中 `stopped` / `recycled`
+  的应用时，网关会拉起容器（重建容器 → 等健康检查 → 重置 TTL）再转发，
+  最多等 `gateway.cold_start_timeout_sec`（默认 25 秒），超时返回 503 `app_starting`
+  并带 `Retry-After`。用户感知是「第一次打开慢一点」，而不是挂掉。
+- `failed` 的应用**不会**被盲目拉起：那需要重新部署，继续返回 503。
 - **运行期不做周期健康探测**：那会产生我们自己的流量，把闲置判定永远刷新。
-- 回收 = 停容器 + 删容器；镜像与源码保留（受保留策略约束），之后可 `start` 复活。
 
 ### 7.7 事件回调
 
