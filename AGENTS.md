@@ -171,8 +171,19 @@ GitHub Actions → 构建并推 ghcr.io/xjqxz2/deepapps:<tag>
 读不到 Environment 层级配置的变量。
 
 **关键取舍：容器用 `network_mode: host`。** 应用容器跑在宿主 daemon 上、位于 `dt-u<uid>` 网络，
-Docker 默认隔离不同 bridge，容器内的 deepapps 连不上应用容器 IP，健康检查必然失败。
-用 host 网络 + 监听 `127.0.0.1:9823` 同时解决「能连容器」与「不对公网暴露」。
+Docker 默认隔离不同 bridge，容器内的 deepapps 连不上应用容器 IP，健康检查与 `/apps/` 转发都做不了。
+用 host 网络解决「能连应用容器」。
+
+**与 deeptalk 的互调靠双绑地址，不靠任何转发进程**：
+`app.addr` / `mcp.listen` 支持逗号分隔多个地址，生产绑两个——
+
+| 地址 | 给谁用 |
+| --- | --- |
+| `127.0.0.1:9823/9824` | 本机进程、健康检查、deploy.sh |
+| `172.17.0.1:9823/9824` | deeptalk 容器（`host.docker.internal` 指向 docker0 网关） |
+
+两个都是私有地址，公网到不了。**不要用 socat / nginx stream 做端口转发**——
+那是把一个内部依赖变成两个；也不要绑 `0.0.0.0`（会暴露到公网，已发生过事故）。
 
 ---
 
